@@ -20,7 +20,7 @@ jobs:
   check:
     name: Check frontend and backend
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -30,15 +30,36 @@ jobs:
           node --check frontend/customer.js
           node --check frontend/wish-launch.js
           node --check backend/admin/admin.js
-          python3 -B backend/deploy_release.py --help > /dev/null
+          python3 -B backend/deploy_docker.py --help > /dev/null
           python3 -B backend/tests/check-wish-pool.py
+      - name: Build and smoke-test the Docker image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --file backend/Dockerfile --tag wishforge-check .
+          data_dir=$(mktemp -d)
+          container=''
+          cleanup() {
+            if [[ -n $container ]]; then
+              docker logs "$container" || true
+              docker rm -f "$container" > /dev/null || true
+            fi
+            rm -rf -- "$data_dir"
+          }
+          trap cleanup EXIT
+          container=$(docker run --detach --network host --mount "type=bind,source=$data_dir,target=/data" \
+            wishforge-check --port 18775 --data-dir /data --base-path /wishforge)
+          curl --fail --silent --show-error --retry 12 --retry-connrefused --retry-delay 1 \
+            --max-time 5 http://127.0.0.1:18775/wishforge/api/activity > /dev/null
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18775/wishforge/admin/ > /dev/null
+          test -s "$data_dir/wish-pool.sqlite3"
 
   production:
     name: Deploy to production
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     concurrency:
       group: wishforge-production
       cancel-in-progress: false
@@ -48,7 +69,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Deliver the tested revision over SSH
+      - name: Deliver the tested revision to the Docker deployment service
         shell: bash
         env:
           SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
@@ -56,13 +77,9 @@ jobs:
           SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
-          PROJECT_DIR: ${{ secrets.DEPLOY_PROJECT_DIR }}
-          DATA_DIR: ${{ secrets.DEPLOY_DATA_DIR }}
-          SERVICE: ${{ secrets.DEPLOY_SYSTEMD_SERVICE }}
-          PUBLIC_URL: ${{ secrets.DEPLOY_PUBLIC_URL }}
         run: |
           set -euo pipefail
-          for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS PROJECT_DIR DATA_DIR SERVICE PUBLIC_URL; do
+          for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing production deployment configuration for $name"
               exit 1
@@ -75,32 +92,15 @@ jobs:
 
           umask 077
           temp_dir=$(mktemp -d)
-          target="$SSH_USER@$SSH_HOST"
-          ssh_options=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
-            -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o "UserKnownHostsFile=$temp_dir/known_hosts" -i "$temp_dir/key")
-          remote_dir=''
-          cleanup() {
-            if [[ -n $remote_dir ]]; then
-              ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" \
-                "rm -f -- '$remote_dir/wishforge.tar.gz' '$remote_dir/deploy_release.py'; rmdir -- '$remote_dir'" || true
-            fi
-            rm -rf -- "$temp_dir"
-          }
-          trap cleanup EXIT
+          trap 'rm -rf -- "$temp_dir"' EXIT
           printf '%s\n' "$SSH_KEY" > "$temp_dir/key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$temp_dir/known_hosts"
           unset SSH_KEY SSH_KNOWN_HOSTS
-
           git archive --format=tar.gz -o "$temp_dir/wishforge.tar.gz" HEAD -- frontend backend database/schema.sql
-          stage=$(ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" 'umask 077; mktemp -d /tmp/wishforge-deploy.XXXXXXXXXX')
-          if [[ ! $stage =~ ^/tmp/wishforge-deploy\.[a-zA-Z0-9]{10}$ ]]; then
-            echo '::error::Unexpected staging directory from the SSH server'
-            exit 1
-          fi
-          remote_dir=$stage
-          scp "${ssh_options[@]}" -P "$SSH_PORT" \
-            "$temp_dir/wishforge.tar.gz" backend/deploy_release.py "$target:$remote_dir/"
-          remote_command=$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
-            python3 "$remote_dir/deploy_release.py" --archive "$remote_dir/wishforge.tar.gz" \
-            --project-dir "$PROJECT_DIR" --data-dir "$DATA_DIR" --service "$SERVICE" --public-url "$PUBLIC_URL")
-          ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "$remote_command"
+
+          ssh -T -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes -o "UserKnownHostsFile=$temp_dir/known_hosts" -i "$temp_dir/key" \
+            "$SSH_USER@$SSH_HOST" \
+            'sudo -n /usr/bin/python3 -E -s -B /usr/local/lib/wishforge/deploy_docker.py --config /etc/wishforge/deploy.json' \
+            < "$temp_dir/wishforge.tar.gz"

@@ -53,7 +53,7 @@ python3 -B backend/tests/check-wish-pool.py
    python3 backend/server.py --data-dir /path/to/wishforge-data --init-admin
    ```
 
-3. 使用普通系统账号运行应用。采用 GitHub Actions 部署时，用 systemd 管理该进程。
+3. 使用普通系统账号运行应用。下面是直接运行 Python 的示例。用 Docker 部署时，参见下一节。
 
    ```sh
    python3 backend/server.py --port 8775 \
@@ -64,28 +64,60 @@ python3 -B backend/tests/check-wish-pool.py
 4. 参考 `backend/nginx.conf.example` 或 `backend/Caddyfile.example` 配置 HTTPS 反向代理，转发到应用监听的本机地址和端口，并保留 `Host` 和 `Origin`。如需部署到子路径，例如 `/wishforge/`，启动参数加 `--base-path /wishforge`，代理需保留该前缀。`--public-origin` 只填浏览器访问时使用的 HTTPS 协议和域名。
 5. 检查首页、后台登录和活动 API。更新已有站点时，先备份数据库，继续使用现有的 `--data-dir`，更新源码及 `database/schema.sql` 后重启服务。
 
+### Docker 部署
+
+`backend/Dockerfile` 构建应用镜像。Linux 上使用 host 网络，应用只监听宿主机的 `127.0.0.1`，由同机的 HTTPS 反向代理提供外网访问。服务前缀和反向代理路径需要一致。下面的目录和域名是示例。
+
+```sh
+docker build -f backend/Dockerfile -t wishforge:local .
+```
+
+将持久化目录挂载到 `/data`，启动时指定 `--data-dir /data`。镜像从 `/app/database/schema.sql` 读取数据库结构。首次部署可用同一镜像和挂载运行 `--init-admin`，按提示设置密码，再启动服务。升级已有站点时继续使用同一个宿主机数据目录。
+
 ### GitHub Actions 检查与发布
 
-日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop` 或创建发往 `main` 的 PR 时，Actions 会自动运行检查。生产部署由原仓库的 `main` 手动发起。自行部署的维护者可以使用上面的服务器步骤。
+日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop` 或创建发往 `main` 的 PR 会自动运行前后台检查、接口回归以及 Docker 镜像测试。也可以在 **Actions → WishForge release → Run workflow** 手动运行一次，保持 `deploy` 未勾选即可只做检查。
 
-1. 打开 **Actions → WishForge release → Run workflow**，选择 `develop`，保持 `deploy` 未勾选。检查作业会验证前后台 JavaScript 并运行接口回归。只有文档改动时也可以用这个方式验证流程。
-2. 合并 PR 后，选择 `main`。生产环境配置完毕后，勾选 `deploy` 提交上线。GitHub 会先运行检查，再进入 `production` 部署作业。如果环境配置了审批，审批通过后才会发布。
-3. 在 **Settings → Environments → production** 将部署分支限定为 `main`。按团队需要添加 **Required reviewers**。部署账号需要对项目目录有写权限，并能免交互启停对应的 systemd 服务。
-
-在 GitHub 的 `production` 环境中，通过 **Environment secrets** 添加部署配置。下表只列设置名称和用途。
+生产部署由原仓库的 `main` 手动发起。在 **Settings → Environments → production** 将部署分支限定为 `main`，按团队需要配置 **Required reviewers**。将以下配置添加到该环境的 **Environment secrets**。
 
 | 设置名称 | 用途 |
 | --- | --- |
 | `DEPLOY_SSH_HOST`、`DEPLOY_SSH_PORT`、`DEPLOY_SSH_USER` | SSH 连接信息，端口留空时使用 22 |
-| `DEPLOY_PROJECT_DIR`、`DEPLOY_DATA_DIR` | 现有项目和 SQLite 数据的绝对路径 |
-| `DEPLOY_SYSTEMD_SERVICE` | systemd 服务单元，含 `.service` 后缀 |
-| `DEPLOY_SSH_KEY`、`DEPLOY_SSH_KNOWN_HOSTS` | 部署私钥和已核对过的 SSH 主机密钥记录 |
-| `DEPLOY_PUBLIC_URL` | 用于验证部署结果的完整 HTTPS 应用地址，以 `/` 结尾 |
+| `DEPLOY_SSH_KEY`、`DEPLOY_SSH_KNOWN_HOSTS` | 专用部署密钥及通过可信渠道核对过的 SSH 主机密钥记录 |
 
-部署脚本会备份现有 SQLite、更新代码、重启并检查站点。健康检查失败时会尝试恢复旧版代码并启动服务。数据库备份保存在服务器的数据目录中，实际服务器配置由维护者通过 GitHub 环境提供。源码仓库只需提交 `database/schema.sql`，本地数据库和凭据文件由 `.gitignore` 排除。
+#### 服务器一次性设置
+
+由服务器管理员安装发布脚本。以下命令在服务器的源码目录执行。
+
+```sh
+sudo install -d -m 0755 /usr/local/lib/wishforge
+sudo install -m 0644 backend/deploy_docker.py backend/deploy_release.py /usr/local/lib/wishforge/
+sudo install -d -m 0700 /etc/wishforge
+sudoedit /etc/wishforge/deploy.json
+sudo chmod 0600 /etc/wishforge/deploy.json
+```
+
+按下面格式填写私有配置文件，示例值全部替换为自己的部署配置。`data_dir` 指向现有 SQLite 所在的宿主机目录。`public_url` 包含 HTTPS 域名及应用路径，以 `/` 结尾。`port` 是同机代理转发的端口。
+
+```json
+{
+  "container": "wishforge-example",
+  "data_dir": "/path/to/wishforge-data",
+  "public_url": "https://wish.example.com/wishforge/",
+  "port": 8775
+}
+```
+
+在服务器创建专用 SSH 部署账号。用 `visudo -f /etc/sudoers.d/wishforge` 为该账号授权以下固定命令，把 `wishdeploy` 换成该账号。脚本目录与配置文件应由 root 管理。
+
+```sudoers
+wishdeploy ALL=(root) NOPASSWD: /usr/bin/python3 -E -s -B /usr/local/lib/wishforge/deploy_docker.py --config /etc/wishforge/deploy.json
+```
+
+首次生产发布前，检查代理保留浏览器的 `Host`、`Origin` 和完整应用路径，并转发到所配置的本机端口。生产发布会从通过检查的提交构建镜像，备份现有 SQLite，再切换容器。脚本检查新容器、前台、后台和活动接口。检查失败时尝试启动旧容器并保留 SQLite 备份。脚本更新后由管理员重新安装服务端脚本。
 
 ### 后续启用自动部署
 
-先跑通一次手动检查和一次受审批的手动上线。随后可在应用代码合并到 `main` 后自动发起生产部署，沿用 `production` 的审批规则。README 等文档变更可以只跑检查。若团队需要对外标记版本，可以为已发布的提交打版本标签，并在 GitHub Releases 发布更新说明。
+先通过一次受审批的手动上线。随后可以让应用代码合并到 `main` 时自动发起生产部署，沿用 `production` 的审批，文档改动继续只跑检查。如果需要给用户标记版本，可以为已上线提交创建版本标签，再用 GitHub Releases 发布更新说明。
 
 动画素材来源见 [素材说明](frontend/animations/ATTRIBUTION.txt)。
