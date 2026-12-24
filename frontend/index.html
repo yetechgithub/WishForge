@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7fc">
+  <title>许愿池 · 渝AI社区</title>
+  <link rel="icon" href="./logo.jpg" type="image/jpeg">
+  <link rel="stylesheet" href="./customer.css?v=11">
+  <link rel="stylesheet" href="./wish-launch.css">
+  <link rel="preload" href="./animations/rocket.png" as="image" media="(prefers-reduced-motion: no-preference)">
+  <link rel="preload" href="./animations/fireworks.png" as="image" media="(prefers-reduced-motion: no-preference)">
+  <script src="./app-config.js" defer></script>
+  <script src="./wish-launch.js" defer></script>
+  <script src="./customer.js?v=9" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <button class="brand" id="open-community" type="button" aria-haspopup="dialog" aria-label="了解渝AI社区">
+      <img src="./logo.jpg" alt="" width="40" height="40">
+      <span>渝AI社区<small>许愿池</small></span>
+    </button>
+    <nav class="main-nav" aria-label="主要导航">
+      <a href="#/" data-nav="home">首页</a>
+      <a href="#/luck" data-nav="activity">许愿活动</a>
+      <a href="#/m/need" data-nav="need">需求市场</a>
+      <a href="#/m/give" data-nav="give">服务入驻</a>
+    </nav>
+    <div class="account-controls">
+      <button type="button" class="button sign-in" id="open-auth">账号登录</button>
+      <a class="member-link" id="open-account" href="#/profile" aria-label="个人信息" hidden>
+        <span class="member-name" id="member-name"></span>
+        <img class="avatar member-avatar" id="member-avatar" width="38" height="38" alt="">
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page" id="view-profile" aria-labelledby="account-title" hidden>
+      <div class="surface account-panel">
+        <div class="profile-heading">
+          <h1 id="account-title" tabindex="-1">个人信息</h1>
+        </div>
+        <form id="account-form">
+          <fieldset class="avatar-fieldset">
+            <legend>头像</legend>
+            <div class="avatar-upload">
+              <img class="avatar profile-avatar" id="profile-avatar" width="64" height="64" alt="头像预览">
+              <label class="button button-secondary" for="avatar-file">上传照片</label>
+              <input id="avatar-file" class="avatar-file" type="file" accept="image/*">
+            </div>
+            <div class="avatar-options" id="avatar-options" role="group" aria-label="默认卡通头像"></div>
+          </fieldset>
+          <div class="profile-field">
+            <label for="account-username">微信号</label>
+            <input id="account-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
+          </div>
+          <div class="profile-field" id="account-password-field" hidden>
+            <label for="account-password">当前密码</label>
+            <input id="account-password" name="password" type="password" autocomplete="current-password" maxlength="128" disabled>
+          </div>
+          <p class="form-error" id="account-error" role="alert" hidden></p>
+          <button type="submit" class="button button-primary">保存个人信息</button>
+        </form>
+        <div class="account-more">
+          <button type="button" class="button button-secondary" id="reauth">重新登录</button>
+          <button type="button" class="text-link" id="logout">退出登录</button>
+        </div>
+      </div>
+      <section class="surface profile-history" aria-labelledby="profile-history-title">
+        <div class="section-heading">
+          <h2 id="profile-history-title">需求记录</h2>
+          <span class="count" id="profile-history-count" role="status"></span>
+        </div>
+        <div class="market-actions profile-market-links">
+          <button type="button" class="button button-secondary" data-owned-role="need" aria-haspopup="dialog">我的需求</button>
+          <button type="button" class="button button-secondary" data-owned-role="give" aria-haspopup="dialog">我的服务</button>
+        </div>
+        <div class="post-grid" id="profile-history-posts"></div>
+        <p class="empty" id="profile-history-status" role="status">正在读取需求记录</p>
+      </section>
+    </section>
+    <section id="view-home" aria-labelledby="home-title" class="page">
+      <div class="hero" id="home-hero">
+        <div class="hero-copy">
+          <h1 id="home-title">许愿池</h1>
+          <a class="button button-light hero-wish-link" href="#/luck">去许愿 <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="water-waves" aria-hidden="true">
+          <span class="water-wave"></span>
+          <span class="water-wave"></span>
+          <span class="water-wave"></span>
+          <span class="water-wave"></span>
+        </div>
+        <aside class="activity-preview" aria-label="当前活动">
+          <div class="activity-heading">
+            <span class="period" data-period>活动期数加载中</span>
+            <h2><span class="activity-title-wide">写下你的愿望，<br>社区帮你实现</span><span class="activity-title-compact">本期许愿</span></h2>
+          </div>
+          <p data-draw-date>正在读取开奖时间</p>
+        </aside>
+        <div class="water-splashes" id="water-splashes" aria-hidden="true"></div>
+      </div>
+
+      <div class="market-entries">
+        <a class="entry" href="#/m/need">
+          <img class="entry-portrait" src="./avatars/7.png" width="36" height="36" alt="">
+          <span>发布需求</span>
+        </a>
+        <a class="entry" href="#/m/give">
+          <img class="entry-portrait" src="./avatars/9.png" width="36" height="36" alt="">
+          <span>入驻服务</span>
+        </a>
+      </div>
+
+      <section class="surface home-market" aria-labelledby="home-market-title">
+        <div class="section-heading">
+          <h2 id="home-market-title">最新需求</h2>
+          <a href="#/m/need" class="text-link" id="home-view-all" hidden>查看更多</a>
+        </div>
+        <div class="home-demand-scroll" id="home-demand-scroll" role="region" aria-label="需求列表" tabindex="0" hidden>
+          <div id="home-posts" class="post-grid"></div>
+        </div>
+        <p class="empty" id="home-empty" role="status">正在读取需求</p>
+      </section>
+    </section>
+
+    <section id="view-market" aria-labelledby="market-title" class="page" hidden>
+      <div class="page-heading">
+        <div>
+          <h1 id="market-title">需求市场</h1>
+          <p id="market-description">找服务 / 求指导 / 找产品</p>
+        </div>
+        <div class="market-actions">
+          <button type="button" class="button button-secondary" id="market-mine" data-owned-role="need" aria-haspopup="dialog">我的需求</button>
+          <button type="button" class="button button-primary" id="market-publish">发布需求</button>
+        </div>
+      </div>
+      <div class="surface market-surface">
+        <div class="section-heading">
+          <h2 id="market-list-title">最新需求</h2>
+          <span class="count" id="market-count" role="status"></span>
+        </div>
+        <div id="market-post-scroll" class="market-post-scroll" role="region" aria-label="需求列表" tabindex="0">
+          <div id="market-posts" class="post-grid"></div>
+          <p class="empty" id="market-empty" role="status">正在读取列表</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-activity" aria-labelledby="activity-title" class="page" hidden>
+      <div class="activity-layout">
+        <div class="activity-hero">
+          <h1 id="activity-title">写下你的愿望，社区帮你实现</h1>
+          <div class="activity-hero-meta">
+            <span class="period" data-period>活动期数加载中</span>
+            <p data-draw-date>正在读取开奖时间</p>
+          </div>
+          <p class="countdown">
+            <span class="countdown-hourglass" aria-hidden="true">
+              <span class="hourglass-glass">
+                <span class="hourglass-sand hourglass-sand-top"></span>
+                <span class="hourglass-sand hourglass-sand-bottom"></span>
+              </span>
+            </span>
+            <span id="countdown"></span>
+          </p>
+        </div>
+        <div class="surface wish-surface">
+          <div class="section-heading">
+            <h2>提交愿望</h2>
+            <a href="#/luck/rules" class="text-link wish-rules-link">活动规则</a>
+          </div>
+          <form id="wish-form">
+            <label for="wish-content">你想实现什么？</label>
+            <textarea id="wish-content" name="content" rows="6" maxlength="200" required placeholder="描述一个具体、可执行的愿望"></textarea>
+            <p class="form-note" id="wish-status" role="status">每人每期可提交一个愿望。</p>
+            <p class="form-error" id="wish-error" role="alert" hidden></p>
+            <div class="wish-actions">
+              <button type="submit" class="button button-primary" id="wish-submit">提交愿望</button>
+              <button type="button" class="button button-secondary" id="wish-clear" disabled>清除</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-rules" aria-labelledby="rules-title" class="page" hidden>
+      <div class="surface rules">
+        <div class="section-heading">
+          <h1 id="rules-title" tabindex="-1">活动规则</h1>
+          <a class="text-link wish-rules-link" href="#/luck">返回许愿活动</a>
+        </div>
+        <ol>
+          <li>社区成员每期可提交一个愿望。</li>
+          <li>每期由社区抽取一位幸运儿，协助实现愿望。</li>
+          <li>请写下具体、可执行的愿望，涉及资金与采购的由社区评估预算。</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>渝AI社区 · 许愿池</span>
+    <button class="footer-inbox" type="button" id="open-inbox" aria-haspopup="dialog" aria-label="消息">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/>
+        <path d="M7.5 9.5h9m-9 3.5h6"/>
+      </svg>
+      <span class="inbox-badge" id="inbox-badge" aria-hidden="true" hidden></span>
+    </button>
+  </footer>
+
+  <dialog id="community-dialog" aria-labelledby="community-title">
+    <div class="dialog-heading community-heading">
+      <img src="./logo.jpg" alt="" width="48" height="48">
+      <h2 id="community-title">渝AI社区</h2>
+      <button type="button" class="close" data-close aria-label="关闭">×</button>
+    </div>
+    <p class="community-slogan">汇聚重庆AI力量，共建本土数智生态</p>
+    <p class="community-intro">渝AI社区面向重庆的 AI 爱好者和实践者。你可以在需求市场发布需求、留言交流，也可以入驻提供技术、指导、产品或服务。有想实现的点子，可以到许愿池提交愿望，也可以在已有愿望的详情里加入实现愿望队列。</p>
+  </dialog>
+
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <div class="dialog-heading">
+      <h2 id="auth-title">账号登录</h2>
+      <button type="button" class="close" data-close aria-label="关闭">×</button>
+    </div>
+    <form id="auth-form">
+      <label for="auth-username">账号</label>
+      <input id="auth-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
+      <label for="auth-password">密码</label>
+      <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+      <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="submit" class="button button-primary">登录</button>
+        <button type="button" class="button text-link" id="open-support">忘记密码，联系客服</button>
+      </div>
+    </form>
+    <div class="auth-register-link" id="auth-register-link">
+      <span>还没有账号？</span>
+      <button type="button" class="button button-secondary" id="open-register">注册账号</button>
+    </div>
+    <form id="register-form" hidden>
+      <label for="register-username">微信号（必填）</label>
+      <input id="register-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
+      <label for="register-phone">手机号（选填）</label>
+      <input id="register-phone" name="phone" type="tel" autocomplete="tel" maxlength="32">
+      <label for="register-password">密码</label>
+      <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="register-password-note" required>
+      <p class="form-note" id="register-password-note">至少 8 个字符</p>
+      <label for="register-confirm-password">确认密码</label>
+      <input id="register-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" maxlength="128" aria-describedby="register-error" required>
+      <p class="form-error" id="register-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="submit" class="button button-primary">注册</button>
+        <button type="button" class="button text-link" data-auth-back>返回登录</button>
+      </div>
+    </form>
+    <div id="support-view" hidden>
+      <form id="support-form" autocomplete="off">
+        <p class="form-note">留言会发给社区管理员。请勿填写密码。</p>
+        <label for="support-username">微信号</label>
+        <input id="support-username" name="username" maxlength="40" autocapitalize="none" spellcheck="false" required>
+        <label for="support-contact">联系方式（选填）</label>
+        <input id="support-contact" name="contact" maxlength="120" placeholder="默认使用上面的微信号">
+        <label for="support-content">留言内容</label>
+        <textarea id="support-content" name="content" rows="3" maxlength="1000" required></textarea>
+        <p class="form-error" id="support-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="button button-primary">发送留言</button>
+          <button type="button" class="button text-link" data-auth-back>返回登录</button>
+        </div>
+      </form>
+      <div id="support-success" hidden>
+        <p class="dialog-intro" id="support-status" tabindex="-1" role="status">留言已发送。请留意微信消息或你留下的其他联系方式。</p>
+        <button type="button" class="button button-primary" data-auth-back>返回登录</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="inbox-dialog" aria-labelledby="inbox-title">
+    <div class="dialog-heading">
+      <h2 id="inbox-title">消息中心</h2>
+      <button type="button" class="close" data-close aria-label="关闭消息中心">×</button>
+    </div>
+    <div class="inbox-switch" aria-label="消息类型" role="group">
+      <button class="inbox-option" type="button" data-inbox-kind="system" aria-pressed="true">系统通知<span class="inbox-tab-badge" id="inbox-system-badge" hidden></span></button>
+      <button class="inbox-option" type="button" data-inbox-kind="conversation" aria-pressed="false">官方会话<span class="inbox-tab-badge" id="inbox-conversation-badge" hidden></span></button>
+    </div>
+    <p class="inbox-status" id="inbox-status" role="status"></p>
+    <ol class="inbox-list" id="inbox-list" aria-label="消息列表"></ol>
+    <form id="inbox-reply" hidden>
+      <textarea id="inbox-reply-content" name="content" rows="1" maxlength="1000" aria-label="聊天消息内容" placeholder="输入消息…" required></textarea>
+      <p class="form-error" id="inbox-error" role="alert" hidden></p>
+      <button type="submit" class="inbox-send" aria-label="发送消息">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="m21 3-7.6 18-3.2-7.2L3 10.6 21 3Z"/>
+          <path d="M10.2 13.8 21 3"/>
+        </svg>
+      </button>
+    </form>
+  </dialog>
+
+  <dialog id="publish-dialog" aria-labelledby="publish-title">
+    <div class="dialog-heading">
+      <h2 id="publish-title">发布需求</h2>
+      <button type="button" class="close" data-close aria-label="关闭">×</button>
+    </div>
+    <form id="publish-form">
+      <label for="publish-category">类别</label>
+      <select id="publish-category" name="category" required></select>
+      <label for="publish-content">内容</label>
+      <textarea id="publish-content" name="content" rows="5" placeholder="描述目标、要求和时间安排" maxlength="1000" required></textarea>
+      <p class="form-error" id="publish-error" role="alert" hidden></p>
+      <button type="submit" class="button button-primary">发布</button>
+    </form>
+  </dialog>
+
+  <dialog id="owned-posts-dialog" aria-labelledby="owned-posts-title">
+    <div class="dialog-heading">
+      <div class="owned-posts-heading">
+        <h2 id="owned-posts-title" tabindex="-1">我的需求</h2>
+        <span class="count" id="owned-posts-count" role="status"></span>
+      </div>
+      <button type="button" class="close" data-close aria-label="关闭">×</button>
+    </div>
+    <p id="owned-posts-notice" role="status" hidden></p>
+    <div class="owned-posts-scroll" role="region" aria-label="我的发布记录" tabindex="0">
+      <div class="post-grid" id="owned-posts-list"></div>
+      <p class="empty" id="owned-posts-status" role="status"></p>
+      <button type="button" class="button button-primary owned-posts-login" id="owned-posts-login" hidden>登录后查看</button>
+    </div>
+  </dialog>
+
+  <dialog id="post-dialog" aria-labelledby="post-detail-title">
+    <div class="dialog-heading">
+      <h2 id="post-detail-title" tabindex="-1">需求详情</h2>
+      <button type="button" class="text-link" id="post-back-to-owned" data-close hidden>返回列表</button>
+      <button type="button" class="close" data-close aria-label="关闭">×</button>
+    </div>
+    <p class="post-detail-status" id="post-detail-status" role="status">正在读取详情</p>
+    <div class="post-detail" id="post-detail-content" hidden>
+      <div class="post-detail-meta" id="post-detail-meta"></div>
+      <p class="post-detail-body" id="post-detail-body"></p>
+      <div class="post-owner-actions" id="post-owner-actions" hidden>
+        <button type="button" class="button button-secondary" id="post-edit-toggle">编辑需求</button>
+        <button type="button" class="button button-danger-secondary" id="post-delete">删除需求</button>
+      </div>
+      <p class="form-error" id="post-delete-error" role="alert" hidden></p>
+      <form id="post-edit-form" hidden>
+        <label for="post-edit-category">类别</label>
+        <select id="post-edit-category" name="category" required></select>
+        <label for="post-edit-content">内容</label>
+        <textarea id="post-edit-content" name="content" rows="5" maxlength="1200" required></textarea>
+        <p class="form-error" id="post-edit-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="button button-primary">保存修改</button>
+          <button type="button" class="button button-secondary" id="post-edit-cancel">取消</button>
+        </div>
+      </form>
+      <section class="post-queue" id="post-queue" aria-labelledby="post-queue-title" hidden>
+        <div>
+          <h3 id="post-queue-title">实现愿望队列</h3>
+          <p id="post-queue-status" role="status"></p>
+        </div>
+        <button type="button" class="button button-primary" id="post-queue-toggle">加入实现愿望队列</button>
+        <p class="post-queue-description">加入队列，参与实现这条愿望。</p>
+        <ol class="post-queue-members" id="post-queue-members" aria-label="排队成员" role="list" hidden></ol>
+        <p class="form-error" id="post-queue-error" role="alert" hidden></p>
+      </section>
+      <section class="post-comments" id="post-comments" aria-labelledby="post-comments-title">
+        <div class="post-comments-heading">
+          <h3 id="post-comments-title">留言与讨论</h3>
+          <span id="post-comments-count" class="count" role="status"></span>
+        </div>
+        <div id="post-comments-list" class="post-comments-list" role="list"></div>
+        <p class="post-comments-empty" id="post-comments-empty">暂时还没有留言。</p>
+        <button type="button" class="button button-secondary" id="post-comment-login">登录后留言</button>
+        <form id="post-comment-form" hidden>
+          <label for="post-comment-content">写公开留言</label>
+          <textarea id="post-comment-content" name="content" rows="3" maxlength="1000" required></textarea>
+          <p class="form-error" id="post-comment-error" role="alert" hidden></p>
+          <button type="submit" class="button button-primary">发送留言</button>
+        </form>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="member-profile-dialog" aria-labelledby="member-profile-title">
+    <div class="dialog-heading">
+      <h2 id="member-profile-title">用户资料</h2>
+      <button type="button" class="close" data-close aria-label="关闭用户资料">×</button>
+    </div>
+    <p id="member-profile-status" class="post-detail-status" role="status"></p>
+    <div class="member-profile" id="member-profile-content" hidden>
+      <img class="avatar" id="member-profile-avatar" width="58" height="58" alt="">
+      <div class="member-profile-identity">
+        <strong id="member-profile-nickname" hidden></strong>
+        <dl>
+          <dt>微信号</dt>
+          <dd id="member-profile-username"></dd>
+        </dl>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="notice" class="notice" role="status" aria-live="polite"></div>
+</body>
+</html>

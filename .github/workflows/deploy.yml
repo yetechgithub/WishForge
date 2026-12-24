@@ -1,0 +1,103 @@
+name: WishForge release
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy to the production server after tests pass
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check frontend and backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check JavaScript and run the API regression suite
+        run: |
+          node --check frontend/customer.js
+          node --check frontend/wish-launch.js
+          node --check backend/admin/admin.js
+          python3 -B backend/deploy_release.py --help > /dev/null
+          python3 -B backend/tests/check-wish-pool.py
+
+  production:
+    name: Deploy to production
+    if: inputs.deploy && github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: wishforge-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://www.fengti.cc/wishforge/
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Deliver the tested revision over SSH
+        shell: bash
+        env:
+          SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+          SSH_USER: ${{ vars.DEPLOY_SSH_USER }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          PROJECT_DIR: ${{ vars.DEPLOY_PROJECT_DIR }}
+          DATA_DIR: ${{ vars.DEPLOY_DATA_DIR }}
+          SERVICE: ${{ vars.DEPLOY_SYSTEMD_SERVICE }}
+          PUBLIC_URL: https://www.fengti.cc/wishforge/
+        run: |
+          set -euo pipefail
+          for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS PROJECT_DIR DATA_DIR SERVICE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing production deployment configuration for $name"
+              exit 1
+            fi
+          done
+          if [[ ! $SSH_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || ! $SSH_USER =~ ^[a-z_][a-zA-Z0-9_-]*$ || ! $SSH_PORT =~ ^[1-9][0-9]{0,4}$ ]] || (( SSH_PORT > 65535 )); then
+            echo '::error::Invalid SSH hostname, username or port'
+            exit 1
+          fi
+
+          umask 077
+          temp_dir=$(mktemp -d)
+          target="$SSH_USER@$SSH_HOST"
+          ssh_options=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+            -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o "UserKnownHostsFile=$temp_dir/known_hosts" -i "$temp_dir/key")
+          remote_dir=''
+          cleanup() {
+            if [[ -n $remote_dir ]]; then
+              ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" \
+                "rm -f -- '$remote_dir/wishforge.tar.gz' '$remote_dir/deploy_release.py'; rmdir -- '$remote_dir'" || true
+            fi
+            rm -rf -- "$temp_dir"
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$SSH_KEY" > "$temp_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$temp_dir/known_hosts"
+          unset SSH_KEY SSH_KNOWN_HOSTS
+
+          git archive --format=tar.gz -o "$temp_dir/wishforge.tar.gz" HEAD -- frontend backend database/schema.sql
+          stage=$(ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" 'umask 077; mktemp -d /tmp/wishforge-deploy.XXXXXXXXXX')
+          if [[ ! $stage =~ ^/tmp/wishforge-deploy\.[a-zA-Z0-9]{10}$ ]]; then
+            echo '::error::Unexpected staging directory from the SSH server'
+            exit 1
+          fi
+          remote_dir=$stage
+          scp "${ssh_options[@]}" -P "$SSH_PORT" \
+            "$temp_dir/wishforge.tar.gz" backend/deploy_release.py "$target:$remote_dir/"
+          remote_command=$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
+            python3 "$remote_dir/deploy_release.py" --archive "$remote_dir/wishforge.tar.gz" \
+            --project-dir "$PROJECT_DIR" --data-dir "$DATA_DIR" --service "$SERVICE" --public-url "$PUBLIC_URL")
+          ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "$remote_command"

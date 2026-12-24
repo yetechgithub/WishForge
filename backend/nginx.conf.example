@@ -1,0 +1,22 @@
+# Replace the example domain and certificate paths before enabling.
+server {
+    listen 80;
+    server_name wish.example.com;
+    return 308 https://wish.example.com$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name wish.example.com;
+
+    ssl_certificate /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+    client_max_body_size 512k;
+
+    location / {
+        proxy_pass http://127.0.0.1:8775;
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_request_buffering on;
+    }
+}

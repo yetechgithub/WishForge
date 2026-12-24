@@ -1,0 +1,7 @@
+# Add these handlers to the existing www.fengti.cc site block.
+# reverse_proxy preserves the original request path and forwards Origin by default.
+@wishPoolRoot path /wishforge
+redir @wishPoolRoot /wishforge/ 308
+
+@wishPool path /wishforge/*
+reverse_proxy @wishPool 127.0.0.1:8775

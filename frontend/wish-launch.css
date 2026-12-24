@@ -1,0 +1,126 @@
+.wish-launch {
+  --wish-flight-time: 1350ms;
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.wish-launch-flight, .wish-launch-direction, .wish-launch-burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.wish-launch-flight {
+  top: var(--wish-start-y);
+  left: var(--wish-start-x);
+  animation: wish-launch-flight var(--wish-flight-time) cubic-bezier(.48, .07, .75, .54) both;
+}
+
+.wish-launch-direction { transform: rotate(var(--wish-heading)); }
+
+.wish-launch-rocket {
+  position: absolute;
+  z-index: 1;
+  width: clamp(58px, 13vw, 88px);
+  max-width: none;
+  aspect-ratio: 1;
+  object-fit: contain;
+  transform: translate(-50%, -50%) rotate(45deg);
+  filter: drop-shadow(0 5px 10px #10245b66);
+}
+
+.wish-launch-trail {
+  position: absolute;
+  top: -10px;
+  right: 16px;
+  width: clamp(88px, 23vw, 176px);
+  height: 20px;
+  border-radius: 60% 45% 45% 60%;
+  background: linear-gradient(90deg, transparent, #f9666126 21%, #ff965f8f 55%, #ffb44c 84%, #fff1a5);
+  transform-origin: right center;
+  filter: drop-shadow(0 0 8px #ffad584f);
+  animation: wish-launch-trail var(--wish-flight-time) ease-out both;
+}
+
+.wish-launch-trail::after {
+  content: '';
+  position: absolute;
+  inset: 6px 3px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent 28%, #ffd374 77%, #fffcea);
+}
+
+.wish-launch-burst { top: var(--wish-end-y); left: var(--wish-end-x); }
+
+.wish-launch-fireworks, .wish-launch-halo, .wish-launch-spark { position: absolute; }
+
+.wish-launch-fireworks, .wish-launch-halo {
+  width: clamp(108px, 29vw, 182px);
+  max-width: none;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+
+.wish-launch-fireworks {
+  z-index: 1;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 11px #35296755);
+  animation: wish-launch-fireworks 1450ms ease-out var(--wish-flight-time) both;
+}
+
+.wish-launch-halo {
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff8c7bc 0%, #ffc96849 32%, transparent 69%);
+  animation: wish-launch-halo 1050ms ease-out var(--wish-flight-time) both;
+}
+
+.wish-launch-spark {
+  top: -2px;
+  left: -5px;
+  width: clamp(9px, 3.5vw, 22px);
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--wish-spark-color));
+  box-shadow: 0 0 4px var(--wish-spark-color);
+  animation: wish-launch-spark 970ms cubic-bezier(.1, .45, .22, 1) var(--wish-flight-time) both;
+}
+
+@keyframes wish-launch-flight {
+  0% { transform: scale(.56); opacity: 0; }
+  14% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translate(var(--wish-travel-x), var(--wish-travel-y)) scale(.79); opacity: 0; }
+}
+
+@keyframes wish-launch-trail {
+  0% { transform: scale(.1, .65); opacity: 0; }
+  22% { opacity: .95; }
+  70% { transform: scale(1, 1); }
+  100% { transform: scale(.8, .57); }
+}
+
+@keyframes wish-launch-fireworks {
+  0% { transform: translate(-50%, -50%) scale(.15); opacity: 0; }
+  18% { transform: translate(-50%, -50%) scale(1.06); opacity: 1; }
+  58% { opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1.16); opacity: 0; }
+}
+
+@keyframes wish-launch-halo {
+  0% { transform: translate(-50%, -50%) scale(.15); opacity: 0; }
+  20% { opacity: .9; }
+  100% { transform: translate(-50%, -50%) scale(1.65); opacity: 0; }
+}
+
+@keyframes wish-launch-spark {
+  0% { transform: rotate(var(--wish-spark-angle)) translateX(5px) scale(.25); opacity: 0; }
+  28% { opacity: 1; }
+  100% { transform: rotate(var(--wish-spark-angle)) translateX(var(--wish-spark-distance)) scale(.6); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wish-launch { display: none; }
+}

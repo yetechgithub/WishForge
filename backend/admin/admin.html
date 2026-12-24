@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F4F7FC">
+  <title>许愿池后台 · 渝AI社区</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #0f172a;
+      --muted: #54647e;
+      --blue: #2563eb;
+      --blue-dark: #1d4ed8;
+      --line: #dce6f4;
+      --bg: #f4f7fc;
+      --surface: #fff;
+      --danger: #b4233d;
+      --success: #166545;
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-width: 0; min-height: 100dvh; font-size: 15px; line-height: 1.55; }
+    button, input, select, textarea { font: inherit; }
+    button, select { cursor: pointer; }
+    a { color: var(--blue-dark); text-decoration: none; }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .official-thread:focus-visible {
+      outline: 3px solid #7dd3fc;
+      outline-offset: 3px;
+    }
+    button:disabled { cursor: wait; opacity: .65; }
+    h1, h2, p, dd { margin: 0; }
+
+    .brand { display: flex; align-items: center; gap: 11px; color: var(--ink); width: fit-content; min-width: 0; }
+    .brand img { width: 42px; height: 42px; flex: 0 0 42px; border: 1px solid var(--line); border-radius: 13px; }
+    .brand strong { display: block; font-size: 16px; font-weight: 750; white-space: nowrap; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; }
+    .link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; font-size: 13px; font-weight: 650; white-space: nowrap; }
+    .link:hover { text-decoration: underline; }
+
+    .guest { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; padding: 24px clamp(18px, 5vw, 64px); background: radial-gradient(ellipse at top, #dfeeff, transparent 65%), var(--bg); }
+    .guest-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .guest-panel { width: min(100%, 430px); align-self: center; justify-self: center; margin-block: 26px; padding: clamp(22px, 5vw, 36px); }
+    .guest-panel h1 { margin-bottom: 8px; font-size: 27px; line-height: 1.25; }
+    .guest-panel .intro { margin-bottom: 24px; color: var(--muted); }
+    .guest-panel .primary { width: 100%; }
+
+    .dashboard { display: grid; min-height: 100dvh; grid-template-columns: clamp(200px, 16vw, 236px) minmax(0, 1fr); }
+    .sidebar { background: var(--surface); border-right: 1px solid var(--line); min-width: 0; }
+    .sidebar-inner { position: sticky; top: 0; padding: 24px 15px; }
+    .sidebar .brand { margin: 0 8px 28px; }
+    .sidebar nav { display: grid; gap: 6px; }
+    .nav-btn {
+      display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 12px;
+      border: none; border-radius: 10px; background: transparent; color: var(--muted); text-align: left; font-weight: 650;
+    }
+    .nav-btn:hover { background: #f3f7fd; color: var(--blue-dark); }
+    .nav-btn[aria-current="page"] { background: #e9f2ff; color: var(--blue-dark); }
+    .nav-icon { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .message-badge {
+      display: inline-flex; flex: none; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding-inline: 4px; border-radius: 999px;
+      background: var(--danger); color: #fff; font-size: 11px; font-weight: 750; line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .region { min-width: 0; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      min-height: 70px; padding: 12px clamp(16px, 3vw, 40px);
+      border-bottom: 1px solid var(--line); background: var(--surface);
+    }
+    .account { display: flex; align-items: center; justify-content: end; gap: 14px; min-width: 0; }
+    .account-name { min-width: 0; max-width: min(25vw, 220px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+    .account-identity { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .identity-avatar { display: block; flex: none; border: 1px solid var(--line); border-radius: 50%; background: var(--bg); object-fit: cover; }
+    .content { padding: clamp(20px, 3vw, 40px); }
+    .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
+    .page-head h1 { font-size: clamp(25px, 3vw, 34px); line-height: 1.2; margin-bottom: 7px; }
+    .page-head p { color: var(--muted); }
+
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 17px; box-shadow: 0 8px 30px #0f26500a; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 17px 20px; border-bottom: 1px solid var(--line); }
+    .search { flex: 1 1 230px; max-width: 480px; }
+    .select-label { flex: 0 1 144px; }
+    .field { display: flex; flex-direction: column; gap: 6px; font-weight: 650; font-size: 13px; min-width: 0; }
+    .field input, .field select, .field textarea { border: 1px solid #cad9ee; border-radius: 10px; padding: 0 11px; min-height: 44px; min-width: 0; width: 100%; background: #fff; color: var(--ink); font-size: 16px; font-weight: 400; }
+    .field input::placeholder { color: #66758c; }
+    form .field + .field { margin-top: 16px; }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+    .button {
+      display: inline-flex; justify-content: center; align-items: center; border: 1px solid var(--line); border-radius: 10px;
+      padding: 8px 13px; min-height: 42px; font-size: 13px; font-weight: 700; color: var(--blue-dark); background: #fff; white-space: nowrap;
+    }
+    .button:hover { background: #f1f6ff; }
+    .primary { background: var(--blue); color: white; border-color: var(--blue); }
+    .primary:hover { background: var(--blue-dark); }
+    .row-action { min-height: 38px; }
+    .row-action.danger { color: var(--danger); }
+    .notice { margin-block: 13px; border: 1px solid #c5dbfc; border-radius: 10px; padding: 10px 13px; background: #edf5ff; color: #16408d; overflow-wrap: anywhere; }
+    .notice.error { border-color: #efc4ca; background: #fff3f4; color: var(--danger); }
+    .notice.success { border-color: #bfe8d2; background: #eefaf3; color: var(--success); }
+    .count { margin-left: auto; align-self: center; color: var(--muted); font-size: 13px; white-space: nowrap; }
+    .empty { margin: 0; padding: 40px 20px; color: var(--muted); text-align: center; }
+    table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+    th, td { border-bottom: 1px solid #edf2f8; padding: 14px 15px; overflow-wrap: anywhere; vertical-align: top; }
+    th:first-child, td:first-child { padding-left: 20px; }
+    th:last-child, td:last-child { padding-right: 20px; }
+    th { background: #f9fbff; color: var(--muted); font-size: 13px; font-weight: 700; }
+    td { font-size: 14px; }
+    tbody tr:last-child td { border-bottom: none; }
+    td.primary-cell { color: var(--ink); font-weight: 700; }
+    .record-identity { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; font: inherit; }
+    .record-identity span { min-width: 0; }
+    .record-account { display: block; color: var(--muted); font-weight: 400; }
+    button.record-identity:hover { color: var(--blue-dark); text-decoration: underline; }
+    td.content-cell { white-space: pre-wrap; }
+    .w-owner { width: 18%; }
+    .w-content { width: 31%; }
+    .w-action { width: 104px; }
+    .w-history-action { width: 75px; }
+    .w-history-date { width: 145px; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 650; white-space: nowrap; background: #edf1f7; color: var(--muted); }
+    .pill.active { background: #e8f8ed; color: var(--success); }
+    .pill.deleted { background: #fff0f2; color: var(--danger); }
+    .activity { padding: clamp(18px, 3vw, 28px); }
+    .activity-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 290px); gap: 18px; align-items: start; }
+    .activity form { max-width: 520px; }
+    .activity .field small { font-weight: 400; color: var(--muted); font-size: 12px; }
+    .preview {
+      background: linear-gradient(130deg, #1d4ed8, #2563eb 62%, #1769ca); color: #fff; border-radius: 13px;
+      padding: 21px; margin-bottom: 10px; min-width: 0;
+    }
+    .preview p:first-child { color: #dbeafe; font-size: 13px; }
+    .preview strong { display: block; font-size: clamp(23px, 3vw, 31px); line-height: 1.25; margin: 9px 0; }
+    .preview p:last-child { color: #f2f7ff; font-size: 13px; overflow-wrap: anywhere; }
+    .table-note { margin-bottom: 16px; }
+    .official-toolbar .field { flex: 1 1 230px; max-width: 480px; }
+    .official-thread {
+      display: flex; flex-direction: column; gap: 12px; max-height: clamp(180px, 45vh, 460px); overflow-y: auto;
+      list-style: none; padding: 18px clamp(13px, 3vw, 24px); margin: 0; background: #f9fbff;
+    }
+    .official-entry { align-self: flex-start; max-width: min(90%, 650px); }
+    .official-entry.outbound { align-self: flex-end; }
+    .official-entry header { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 5px; color: var(--muted); font-size: 12px; }
+    .official-entry header strong { color: var(--ink); overflow-wrap: anywhere; }
+    .official-entry p { border-radius: 12px; padding: 9px 12px; background: #edf1f7; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .official-entry.outbound p { background: #e9f2ff; }
+    .official-compose { border-top: 1px solid var(--line); padding: 17px clamp(13px, 3vw, 24px); }
+    .official-compose .select-label { max-width: 240px; }
+    .official-compose textarea { padding: 9px 11px; resize: vertical; }
+    .official-compose .controls { margin-top: 13px; }
+    .member-dialog { width: min(100% - 32px, 410px); max-height: calc(100dvh - 32px); padding: 20px; color: var(--ink); }
+    .member-dialog::backdrop { background: #0f172a66; }
+    .member-dialog-head, .member-profile { display: flex; align-items: center; gap: 12px; }
+    .member-dialog-head { justify-content: space-between; }
+    .member-dialog-head h2 { font-size: 18px; }
+    .member-profile { margin-block: 18px; overflow-wrap: anywhere; }
+    .member-profile-name { min-width: 0; }
+    .member-profile-name p, .member-facts dt { color: var(--muted); font-size: 13px; }
+    .member-facts { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; align-items: center; margin: 0; }
+
+    @media (max-width: 960px) {
+      .dashboard { grid-template-columns: 190px minmax(0, 1fr); }
+      .sidebar-inner { padding-inline: 12px; }
+      th, td, th:first-child, td:first-child, th:last-child, td:last-child { padding-inline: 10px; }
+      .w-action { width: 86px; }
+      .w-history-action { width: 64px; }
+      .w-history-date { width: 103px; }
+      .activity-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 200px); }
+    }
+    @media (max-width: 760px) {
+      .dashboard { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
+      .sidebar-inner { position: static; padding: 12px 14px 8px; }
+      .sidebar .brand { margin: 0 0 12px; }
+      .sidebar nav { display: flex; gap: 5px; flex-wrap: wrap; }
+      .nav-btn { font-size: 13px; padding-inline: 9px; min-height: 42px; }
+      .nav-icon { width: 15px; height: 15px; }
+      .topbar { min-height: 56px; padding-block: 6px; }
+      .account { gap: 8px; }
+      .account-name { max-width: 30vw; }
+      .content { padding: 19px 14px; }
+      .page-head, .page-head h1 { margin-bottom: 12px; }
+      .toolbar { padding: 13px; }
+      .count { margin-left: 0; }
+      .activity-grid { grid-template-columns: minmax(0, 1fr); }
+      .preview { margin-bottom: 0; }
+      table, tbody { display: block; }
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      tbody tr { display: block; padding: 8px 13px; border-bottom: 1px solid var(--line); }
+      tbody tr:last-child { border-bottom: none; }
+      td, td:first-child, td:last-child { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; border: none; padding: 5px 0; }
+      td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 650; white-space: normal; }
+      td > span, td > button { justify-self: start; min-width: 0; max-width: 100%; }
+      .row-action { min-height: 42px; }
+    }
+    @media (max-width: 380px) {
+      .account-name { max-width: 22vw; }
+      .nav-btn { padding-inline: 8px; gap: 5px; }
+      .count { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="guest" id="guest">
+    <div class="guest-bar">
+      <a href="../" class="brand"><img src="../admin-logo.jpg" width="42" height="42" alt=""><span><strong>渝AI社区</strong><small>许愿池后台</small></span></a>
+      <a href="../" class="link">返回许愿池</a>
+    </div>
+    <section class="panel guest-panel" aria-labelledby="auth-title">
+      <h1 id="auth-title">后台登录</h1>
+      <p class="intro" id="auth-intro">正在检查登录状态…</p>
+      <div id="auth-status" class="notice" role="status" hidden></div>
+      <button type="button" class="button" id="auth-retry" hidden>重新检查</button>
+      <form id="auth-form" hidden>
+        <label class="field">账号
+          <input name="username" autocomplete="username" required maxlength="40" autocapitalize="off" spellcheck="false">
+        </label>
+        <label class="field">密码
+          <input name="password" type="password" autocomplete="current-password" required maxlength="128">
+        </label>
+        <label class="field" id="confirm-field" hidden>确认密码
+          <input name="confirm" type="password" autocomplete="new-password" maxlength="128" disabled>
+        </label>
+        <div class="controls"><button type="submit" class="button primary" id="auth-submit">登录后台</button></div>
+      </form>
+    </section>
+  </main>
+
+  <div class="dashboard" id="dashboard" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-inner">
+        <a href="./" class="brand"><img src="../admin-logo.jpg" width="42" height="42" alt=""><span><strong>渝AI社区</strong><small>许愿池后台</small></span></a>
+        <nav id="nav" aria-label="后台管理">
+          <button type="button" class="nav-btn" data-view="need-users"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"></circle><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"></path></svg>需求方</button>
+          <button type="button" class="nav-btn" data-view="give-users"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"></rect><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 12h18"></path></svg>服务方</button>
+          <button type="button" class="nav-btn" data-view="member-users"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"></circle><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-9h5m-5 4h5"></path></svg>未分类用户</button>
+          <button type="button" class="nav-btn" id="support-nav" data-view="support-messages"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m4 7 8 6 8-6"></path></svg>用户消息<span class="message-badge" id="support-count" aria-hidden="true" hidden></span></button>
+          <button type="button" class="nav-btn" id="official-nav" data-view="official-inbox"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-3.2A7.5 7.5 0 1 1 20 11.5Z"></path><path d="M10 11.5h5"></path></svg>官方消息<span class="message-badge" id="official-count" aria-hidden="true" hidden></span></button>
+          <button type="button" class="nav-btn" data-view="need-posts" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6m-6 4h6m-6 4h4"></path></svg>需求列表</button>
+          <button type="button" class="nav-btn" data-view="give-posts"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 9h8m-8 4h8m-8 4h4"></path></svg>服务入驻</button>
+          <button type="button" class="nav-btn" data-view="post-history"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2"></path></svg>发布记录</button>
+          <button type="button" class="nav-btn" data-view="activity"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="2"></rect><path d="M8 4v4m8-4v4M4 10h16m-12 5h3"></path></svg>活动期数</button>
+          <button type="button" class="nav-btn" data-view="wishes"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z"></path></svg>活动愿望</button>
+        </nav>
+      </div>
+    </aside>
+    <div class="region">
+      <header class="topbar">
+        <a href="../" class="link">返回许愿池</a>
+        <div class="account">
+          <div class="account-identity">
+            <span id="account-avatar"></span>
+            <span class="account-name" id="account-name"></span>
+          </div>
+          <button type="button" class="button" id="logout">退出登录</button>
+        </div>
+      </header>
+      <main class="content" id="main">
+        <div class="page-head">
+          <div><h1 id="page-title" tabindex="-1">需求列表</h1><p id="page-description"></p></div>
+        </div>
+        <div id="page-status" class="notice table-note" role="status" hidden></div>
+        <section class="panel" id="list-panel" aria-labelledby="page-title">
+          <div class="toolbar">
+            <label class="field search">搜索<input type="search" id="search" maxlength="200" placeholder="搜索发布人、分类或内容"></label>
+            <label class="field select-label" id="filter-label">状态
+              <select id="status-filter">
+                <option value="all">全部状态</option>
+                <option value="active">启用</option>
+                <option value="inactive">停用</option>
+              </select>
+            </label>
+            <button type="button" class="button" id="refresh">刷新</button>
+            <p id="count" class="count" aria-live="polite"></p>
+          </div>
+          <p id="empty" class="empty" role="status">正在加载…</p>
+          <table id="records" role="table" aria-labelledby="page-title" hidden><thead role="rowgroup"><tr role="row" id="columns"></tr></thead><tbody role="rowgroup" id="rows"></tbody></table>
+        </section>
+
+        <section class="panel" id="official-panel" aria-labelledby="page-title" hidden>
+          <div class="toolbar official-toolbar">
+            <label class="field">接收用户<select id="official-recipient" disabled><option value="">选择用户</option></select></label>
+            <button type="button" class="button" id="official-refresh">刷新</button>
+          </div>
+          <p class="empty" id="official-empty" role="status">请选择一位用户。</p>
+          <ol class="official-thread" id="official-thread" aria-label="消息记录" tabindex="0" hidden></ol>
+          <form class="official-compose" id="official-form" hidden>
+            <label class="field select-label">消息类型
+              <select name="kind">
+                <option value="conversation">会话消息</option>
+                <option value="system">系统通知</option>
+              </select>
+            </label>
+            <label class="field">消息内容<textarea name="content" rows="3" maxlength="1000" required></textarea></label>
+            <div class="controls"><button type="submit" class="button primary" id="official-send">发送给该用户</button></div>
+          </form>
+        </section>
+
+        <section class="panel activity" id="activity-panel" aria-labelledby="page-title" hidden>
+          <div class="activity-grid">
+            <form id="activity-form">
+              <label class="field">当前活动期数<input type="number" name="number" min="1" max="999999" step="1" required></label>
+              <label class="field">开奖时间
+                <input type="datetime-local" name="drawAt" aria-describedby="draw-time-help">
+                <small id="draw-time-help">北京时间（UTC＋8），可以留空。</small>
+              </label>
+              <div class="controls"><button type="submit" class="button primary" id="activity-submit">保存设置</button><button type="button" class="button" id="activity-refresh">刷新</button></div>
+            </form>
+            <aside class="preview" aria-label="当前前台显示"><p>当前前台显示</p><strong id="preview-number">—</strong><p id="preview-draw"></p></aside>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="panel member-dialog" id="member-dialog" aria-labelledby="member-title">
+    <div class="member-dialog-head">
+      <h2 id="member-title">用户信息</h2>
+      <form method="dialog"><button type="submit" class="button" autofocus>关闭</button></form>
+    </div>
+    <p id="member-status" class="notice" role="status" hidden></p>
+    <div id="member-details" hidden>
+      <div class="member-profile">
+        <span id="member-avatar"></span>
+        <div class="member-profile-name">
+          <strong id="member-display-name"></strong>
+          <p id="member-username" hidden></p>
+        </div>
+      </div>
+      <dl class="member-facts">
+        <dt>注册时间</dt><dd id="member-created"></dd>
+        <dt id="member-phone-label" hidden>手机号</dt><dd id="member-phone" hidden></dd>
+        <dt>发布数</dt><dd id="member-post-count"></dd>
+        <dt>账号状态</dt><dd id="member-active"></dd>
+      </dl>
+    </div>
+  </dialog>
+
+  <script src="../app-config.js"></script>
+  <script src="../admin.js" defer></script>
+</body>
+</html>
