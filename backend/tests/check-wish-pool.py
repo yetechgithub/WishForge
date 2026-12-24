@@ -155,12 +155,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert administrator.request(message_counts_url) == {"supportCount": 2, "unreadCount": 0, "byUser": {}}
         inbox = administrator.request("/api/admin/support-messages")["messages"]
         assert [message["content"] for message in inbox] == [additional_support["content"], support["content"]]
-        assert [message["contact"] for message in inbox] == ["fixtureReply", "fixtureNeed"]
+        assert [message["contact"] for message in inbox] == ["fixtureReply", ""]
         assert all(message["username"] == "fixtureNeed" and message["createdAt"] for message in inbox)
         assert all(message["userId"] is None and message["avatarUrl"] == "/avatars/1.png" for message in inbox)
 
         def registration(username, confirmation=password):
-            return {"username": username, "password": password, "confirmPassword": confirmation}
+            return {
+                "username": username, "wechat": "wx_" + username,
+                "password": password, "confirmPassword": confirmation,
+            }
 
         missing = buyer.request(
             "/api/auth/login", "POST", {"username": "fixtureNeed", "password": password}, status=401
@@ -170,11 +173,20 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert buyer.request("/api/session")["user"] is None
         buyer.request("/api/auth/register", "POST", {"username": "fixtureNeed", "password": password}, status=400)
         buyer.request("/api/auth/register", "POST", registration("fixtureNeed", "different-password"), status=400)
+        missing_wechat = registration("fixtureNeed")
+        del missing_wechat["wechat"]
+        buyer.request("/api/auth/register", "POST", missing_wechat, status=400)
+        buyer.request("/api/auth/register", "POST", {**registration("fixtureNeed"), "wechat": "  "}, status=400)
+        buyer.request("/api/auth/register", "POST", {**registration("fixtureNeed"), "username": ""}, status=400)
         buyer.request("/api/auth/register", "POST", {**registration("fixtureNeed"), "phone": "无效号码"}, status=400)
         original = buyer.request(
-            "/api/auth/register", "POST", {**registration("fixtureNeed"), "phone": "＋８６ １３８ ００００ ００００"}, status=201,
+            "/api/auth/register", "POST",
+            {**registration("fixtureNeed"), "wechat": "  wx_fixtureNeed  ", "phone": "＋８６ １３８ ００００ ００００"}, status=201,
         )["user"]
         assert original["role"] == "member"
+        assert original["username"] == "fixtureNeed" and original["wechat"] == "wx_fixtureNeed"
+        assert buyer.request("/api/session")["user"]["wechat"] == "wx_fixtureNeed"
+        reader.request("/api/auth/login", "POST", {"username": original["wechat"], "password": password}, status=401)
         assert original["nickname"] == original["username"] and original["avatarChoice"] == 1
         assert original["customNickname"] == "" and original["avatarUrl"] == "/avatars/1.png"
         assert all(reader.request(f"/avatars/{index}.png").startswith(b"\x89PNG\r\n\x1a\n") for index in range(1, 10))
@@ -209,6 +221,9 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         buyer_admin_url = f"/api/admin/users/{original['id']}"
         buyer_registration = all_users[original["id"]]
         assert buyer_registration["phone"] == "+8613800000000"
+        assert buyer_registration["wechat"] == "wx_fixtureNeed"
+        assert administrator.request(buyer_admin_url)["user"]["wechat"] == "wx_fixtureNeed"
+        assert all_users[provider_id]["wechat"] == "wx_fixtureGive" and all_users[provider_id]["phone"] == ""
         assert buyer_registration["roles"] == ["member"] and buyer_registration["postCount"] == 0
         first_login_at = buyer_registration["firstLoginAt"]
         assert datetime.fromisoformat(first_login_at).tzinfo is not None
@@ -307,6 +322,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         detail = reader.request(f"/api/posts/{post['id']}")
         assert detail["post"]["active"] is True and detail["post"]["canEdit"] is False and detail["comments"] == []
         assert detail["queue"] is None
+        assert "wechat" not in detail["post"] and "wechat" not in reader.request("/api/posts?role=need")["posts"][0]
         buyer.request(f"/api/posts/{post['id']}/queue", "POST", {"joined": True}, status=400)
         assert buyer.request(f"/api/posts/{post['id']}")["post"]["canEdit"] is True
         provider.request(f"/api/posts/{post['id']}", "PATCH", {"content": "越权更新"}, status=403)
@@ -391,21 +407,27 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         buyer_login = administrator.request(buyer_admin_url)["user"]
         assert buyer_login["firstLoginAt"] == first_login_at
         assert datetime.fromisoformat(buyer_login["lastLoginAt"]) > datetime.fromisoformat(first_login_at)
-        renamed = buyer.request("/api/account", "PATCH", {"username": "新微信号Mixed", "password": password})["user"]
-        assert renamed["id"] == original["id"] and renamed["username"] == "新微信号Mixed"
+        renamed = buyer.request("/api/account", "PATCH", {"username": "新账号Mixed", "password": password})["user"]
+        assert renamed["id"] == original["id"] and renamed["username"] == "新账号Mixed"
+        assert renamed["wechat"] == original["wechat"]
         assert reader.request("/api/posts?role=need")["posts"][0]["username"] == renamed["username"]
         assert renamed["nickname"] == renamed["username"]
         reader.request(
             "/api/auth/register", "POST", registration("fixtureNeed"), status=409
         )
 
+        reader.request("/api/profile", "PATCH", {"wechat": "wx_unowned"}, status=401)
         reader.request("/api/profile", "PATCH", {"nickname": "访客"}, status=401)
+        contact_updated = buyer.request("/api/profile", "PATCH", {"wechat": "  wx_updated  "})["user"]
+        assert contact_updated["username"] == renamed["username"] and contact_updated["wechat"] == "wx_updated"
+        assert administrator.request(buyer_admin_url)["user"]["wechat"] == "wx_updated"
         preset = buyer.request("/api/profile", "PATCH", {"nickname": "重庆小熊", "avatar": {"choice": 9}})["user"]
         assert preset["nickname"] == preset["customNickname"] == "重庆小熊"
         assert preset["avatarChoice"] == 9 and preset["avatarUrl"] == "/avatars/9.png"
         upload = (avatar_assets / "3.png").read_bytes()
         uploaded = buyer.request("/api/profile", "PATCH", {"avatar": {"image": b64encode(upload).decode("ascii")}})["user"]
         assert uploaded["id"] == original["id"] and uploaded["avatarChoice"] is None
+        assert uploaded["wechat"] == "wx_updated"
         assert uploaded["avatarUrl"].startswith("/api/profile/avatar?v=")
         assert buyer.request(uploaded["avatarUrl"]) == upload
         reader.request(uploaded["avatarUrl"], status=401)
@@ -766,6 +788,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         saved_user = administrator.request(buyer_admin_url)["user"]
         assert saved_user["firstLoginAt"] == buyer_login["firstLoginAt"]
         assert saved_user["lastLoginAt"] == buyer_login["lastLoginAt"]
+        assert saved_user["wechat"] == "wx_updated"
         administrator.request(admin_post_url, "PATCH", {"completed": False})
         reopened = reader.request(post_url)["post"]
         assert reopened["completedAt"] is None and reopened["resultUrl"] == ""
@@ -777,7 +800,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert by_content["旧版分类需求"]["category"] == "产品和服务"
         assert wish_content not in by_content
         reader.request("/api/auth/login", "POST", {"username": "FIXTURENEED", "password": password}, status=401)
-        identity = reader.request("/api/auth/login", "POST", {"username": "新微信号mIXED", "password": password})["user"]
+        identity = reader.request("/api/auth/login", "POST", {"username": "新账号mIXED", "password": password})["user"]
         assert identity == uploaded
         assert reader.request(identity["avatarUrl"]) == upload
         assert {item["content"] for item in reader.request("/api/messages")["messages"]} == {
@@ -823,7 +846,41 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         ) == {"received": True}
         with closing(sqlite3.connect(Path(data_dir) / "wish-pool.sqlite3")) as db:
             assert db.execute("SELECT count(*) FROM support_messages").fetchone() == (3,)
+        Client().request("/wishforge/api/support/messages", "POST", {**support, "contact": ""}, status=201)
+        with closing(sqlite3.connect(Path(data_dir) / "wish-pool.sqlite3")) as db:
+            assert db.execute("SELECT contact FROM support_messages ORDER BY id DESC LIMIT 1").fetchone() == ("",)
         legacy_browser.request("/wishforge/api/auth/logout", "POST", {})
         assert legacy_browser.request("/wishforge/api/session")["user"] is None
 
-print("API flow passed: registration and login, profiles, messaging, discussions, publishing and deletion history, moderation, wishes, queues, retry safety and migration.")
+    with TemporaryDirectory(prefix="before-wechat-", dir=data_dir) as legacy_data_dir:
+        db_name = "wish-pool.sqlite3"
+        with (
+            closing(sqlite3.connect(Path(data_dir) / db_name)) as db,
+            closing(sqlite3.connect(Path(legacy_data_dir) / db_name)) as legacy_db,
+            legacy_db,
+        ):
+            db.backup(legacy_db)
+            legacy_db.executescript("""
+                CREATE TABLE legacy_member_profiles (
+                    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    nickname TEXT, avatar_choice INTEGER DEFAULT 1, avatar_image BLOB, avatar_version TEXT, phone TEXT,
+                    CHECK ((avatar_choice IS NOT NULL AND avatar_choice BETWEEN 1 AND 9 AND avatar_image IS NULL)
+                           OR (avatar_choice IS NULL AND avatar_image IS NOT NULL))
+                );
+                INSERT INTO legacy_member_profiles
+                    SELECT user_id, nickname, avatar_choice, avatar_image, avatar_version, phone FROM member_profiles;
+                DROP TABLE member_profiles;
+                ALTER TABLE legacy_member_profiles RENAME TO member_profiles;
+            """)
+        with launch(legacy_data_dir):
+            legacy_member = Client()
+            migrated = legacy_member.request("/api/auth/login", "POST", credentials)["user"]
+            assert migrated["id"] == original["id"] and migrated["username"] == renamed["username"]
+            assert migrated["wechat"] == ""
+            assert legacy_member.request(migrated["avatarUrl"]) == upload
+            migrated_admin_view = administrator.request(buyer_admin_url)["user"]
+            assert migrated_admin_view["wechat"] == "" and migrated_admin_view["phone"] == "+8613800000000"
+            restored = legacy_member.request("/api/profile", "PATCH", {"wechat": "wx_legacy"})["user"]
+            assert restored["wechat"] == "wx_legacy" and restored["username"] == migrated["username"]
+
+print("API flow passed: registration and login, contact privacy, profiles, messaging, discussions, publishing and deletion history, moderation, wishes, queues, retry safety and migration.")

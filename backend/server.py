@@ -109,7 +109,7 @@ def text_field(value, label, limit, *, multiline=False):
     raise ApiError(400, f"{label}需要为 1–{limit} 个有效字符")
 
 
-def username_field(value, *, label="微信号"):
+def username_field(value, *, label="账号"):
     if isinstance(value, str):
         value = unicodedata.normalize("NFKC", value)
     username = text_field(value, label, 40)
@@ -161,7 +161,7 @@ def user_output(row):
 
 def member_profile(db, user_id):
     return db.execute(
-        "SELECT nickname, avatar_choice, avatar_version FROM member_profiles WHERE user_id = ?", (user_id,),
+        "SELECT nickname, avatar_choice, avatar_version, wechat FROM member_profiles WHERE user_id = ?", (user_id,),
     ).fetchone()
 
 
@@ -204,6 +204,7 @@ def with_member_profile(db, user):
     return {
         **user, "nickname": nickname or user["username"], "customNickname": nickname,
         "avatarChoice": choice, "avatarUrl": avatar_url(choice, version, "/api/profile/avatar"),
+        "wechat": (profile["wechat"] or "") if profile else "",
     }
 
 
@@ -258,14 +259,14 @@ def name_is_claimed(db, key):
 
 
 def add_user(db, data, role):
-    username, key = username_field(data.get("username"), label="账号" if role == "admin" else "微信号")
+    username, key = username_field(data.get("username"))
     password = password_field(data.get("password"), new=True)
-    phone = None
     if role == "member":
         if not data.get("confirmPassword"):
             raise ApiError(400, "请再次输入密码")
         if password != data["confirmPassword"]:
             raise ApiError(400, "两次输入的密码不一致")
+        wechat = text_field(data.get("wechat"), "微信号", 40)
         phone = optional_phone(data.get("phone", ""))
     if name_is_claimed(db, key) or (role == "member" and key == "admin"):
         raise ApiError(409, "这个账号已注册，请直接登录")
@@ -281,8 +282,9 @@ def add_user(db, data, role):
     db.execute("INSERT INTO account_names VALUES (?, ?)", (key, result.lastrowid))
     if role == "member":
         db.execute("INSERT INTO neutral_members VALUES (?)", (result.lastrowid,))
-        if phone is not None:
-            db.execute("INSERT INTO member_profiles (user_id, phone) VALUES (?, ?)", (result.lastrowid, phone))
+        db.execute(
+            "INSERT INTO member_profiles (user_id, wechat, phone) VALUES (?, ?, ?)", (result.lastrowid, wechat, phone),
+        )
     return {"id": result.lastrowid, "username": username, "role": role}
 
 
@@ -373,8 +375,12 @@ def save_profile(db, user, data):
     account = user_output(user)
     if "username" in data and username_field(data["username"])[0] != user["username"]:
         account = rename_account(db, user, data)
-    if "avatar" in data or "nickname" in data:
+    if {"avatar", "nickname", "wechat"} & data.keys():
         db.execute("INSERT OR IGNORE INTO member_profiles (user_id) VALUES (?)", (user["id"],))
+    if "wechat" in data:
+        value = data["wechat"]
+        wechat = None if isinstance(value, str) and not value.strip() else text_field(value, "微信号", 40)
+        db.execute("UPDATE member_profiles SET wechat = ? WHERE user_id = ?", (wechat, user["id"]))
     if "nickname" in data:
         value = data["nickname"]
         nickname = None if isinstance(value, str) and not value.strip() else text_field(value, "昵称", 40)
@@ -877,9 +883,10 @@ def send_official_message(db, user_id, kind, data, *, admin_id=None):
 def add_support_message(db, data):
     username, _ = username_field(data.get("username"), label="账号")
     contact = data.get("contact", "")
-    if isinstance(contact, str) and not contact.strip():
-        contact = username
-    contact = text_field(contact, "回复方式", 120)
+    if not isinstance(contact, str) or contact.strip():
+        contact = text_field(contact, "联系方式", 120)
+    else:
+        contact = ""
     content = text_field(data.get("content"), "留言", 1000, multiline=True)
     db.execute(
         "INSERT INTO support_messages (username, contact, content, created_at) VALUES (?, ?, ?, ?)",
@@ -890,7 +897,8 @@ def add_support_message(db, data):
 def list_users(db, role=None, *, user_id=None):
     rows = db.execute(
         """SELECT u.id, u.username, u.role, m.user_id IS NOT NULL AS neutral,
-                  u.active, u.created_at AS createdAt, mp.nickname, mp.avatar_choice, mp.avatar_version, mp.phone,
+                  u.active, u.created_at AS createdAt, mp.nickname, mp.avatar_choice, mp.avatar_version,
+                  mp.phone, mp.wechat,
                   ml.first_login_at AS firstLoginAt, ml.last_login_at AS lastLoginAt,
                   (SELECT count(*) FROM market_posts WHERE user_id = u.id AND role = 'need') AS need_count,
                   (SELECT count(*) FROM market_posts WHERE user_id = u.id AND role = 'give') AS give_count
@@ -914,7 +922,7 @@ def list_users(db, role=None, *, user_id=None):
             "id": row["id"], "username": row["username"],
             "nickname": row["nickname"] or row["username"],
             "avatarUrl": member_avatar_url(row["id"], row["avatar_choice"], row["avatar_version"], admin=True),
-            "phone": row["phone"] or "",
+            "phone": row["phone"] or "", "wechat": row["wechat"] or "",
             "role": role if role is not None else user_output(row)["role"],
             "roles": sorted(roles), "active": bool(row["active"]), "createdAt": row["createdAt"],
             "firstLoginAt": row["firstLoginAt"], "lastLoginAt": row["lastLoginAt"],
@@ -1444,8 +1452,11 @@ def prepare_database(database):
         db.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM submission_receipts WHERE expires <= ?", (int(time.time()),))
-        if not any(column["name"] == "phone" for column in db.execute("PRAGMA table_info(member_profiles)")):
+        profile_columns = {column["name"] for column in db.execute("PRAGMA table_info(member_profiles)")}
+        if "phone" not in profile_columns:
             db.execute("ALTER TABLE member_profiles ADD COLUMN phone TEXT")
+        if "wechat" not in profile_columns:
+            db.execute("ALTER TABLE member_profiles ADD COLUMN wechat TEXT")
         migrate_market(db)
 
 

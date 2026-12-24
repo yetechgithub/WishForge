@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS neutral_members (
 );
 CREATE TABLE IF NOT EXISTS member_profiles (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    nickname TEXT, avatar_choice INTEGER DEFAULT 1, avatar_image BLOB, avatar_version TEXT, phone TEXT,
+    nickname TEXT, avatar_choice INTEGER DEFAULT 1, avatar_image BLOB, avatar_version TEXT, phone TEXT, wechat TEXT,
     CHECK ((avatar_choice IS NOT NULL AND avatar_choice BETWEEN 1 AND 9 AND avatar_image IS NULL)
            OR (avatar_choice IS NULL AND avatar_image IS NOT NULL))
 );
