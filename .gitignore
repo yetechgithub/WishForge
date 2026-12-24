@@ -21,3 +21,6 @@ __pycache__/
 !/database/schema.sql
 !/database/migrations/
 /backend/tests/wish-pool-test-*/
+
+# 本地私有档案，不提交到该仓库
+/.codebuddy/
