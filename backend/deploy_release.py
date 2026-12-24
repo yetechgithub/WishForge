@@ -27,7 +27,8 @@ REQUIRED_FILES = {
     "backend/admin/admin-logo.jpg", "database/schema.sql",
 } | {f"frontend/avatars/{number}.png" for number in range(1, 10)}
 BACKEND_FILES = {
-    "backend/server.py", "backend/deploy_release.py", "backend/Caddyfile.example",
+    "backend/server.py", "backend/deploy_release.py", "backend/deploy_docker.py",
+    "backend/Dockerfile", "backend/Caddyfile.example",
     "backend/nginx.conf.example", "backend/启动许愿池.cmd", "backend/admin/admin.html",
     "backend/admin/admin.js", "backend/admin/admin-logo.jpg", "backend/tests/check-wish-pool.py",
 }
