@@ -1245,6 +1245,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             age = SESSION_AGE if value else 0
             secure = "; Secure" if self.server.public_origin else ""
             self.send_header("Set-Cookie", f"{name}={value}; Path={path}; Max-Age={age}; HttpOnly; SameSite=Strict{secure}")
+            if base_path and name == COOKIE:
+                # Expire the root-path member cookie issued before subpath deployment.
+                self.send_header("Set-Cookie", f"{name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict{secure}")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)

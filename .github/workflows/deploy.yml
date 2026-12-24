@@ -2,7 +2,7 @@ name: WishForge release
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -21,10 +21,28 @@ jobs:
     name: Check frontend and backend
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      release_changed: ${{ steps.release_changes.outputs.changed }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '0' || '1' }}
           persist-credentials: false
+      - name: Detect changes to the release on main
+        id: release_changes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            echo '::warning::The previous main commit is unavailable. Run the workflow manually to deploy if needed.'
+            exit 0
+          fi
+          changed_paths=$(git diff --name-only "$BEFORE_SHA" HEAD -- frontend backend database/schema.sql)
+          if [[ -n $changed_paths ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Check JavaScript and run the API regression suite
         run: |
           node --check frontend/customer.js
@@ -56,7 +74,10 @@ jobs:
 
   production:
     name: Deploy to production
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.check.outputs.release_changed == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy))
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -72,6 +93,7 @@ jobs:
       - name: Deliver the tested revision to the Docker deployment service
         shell: bash
         env:
+          AUTOMATIC_RELEASE: ${{ github.event_name == 'push' }}
           SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
           SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
           SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
@@ -79,6 +101,15 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          if [[ $AUTOMATIC_RELEASE == true ]]; then
+            git fetch --quiet --no-tags --depth=1 origin refs/heads/main
+            changed_paths=$(git diff --name-only HEAD FETCH_HEAD -- frontend backend database/schema.sql)
+            if [[ -n $changed_paths ]]; then
+              echo '::warning::A newer version of the application is on main. Skipping this deployment.'
+              exit 0
+            fi
+          fi
+
           for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing production deployment configuration for $name"

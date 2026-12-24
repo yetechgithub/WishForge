@@ -46,10 +46,13 @@ class Client:
 
 
 @contextmanager
-def launch(data_dir):
+def launch(data_dir, base_path=""):
     with (Path(data_dir) / "test-server.log").open("w+", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [sys.executable, "-u", str(project / "backend" / "server.py"), "--port", str(port), "--data-dir", str(data_dir)],
+            [
+                sys.executable, "-u", str(project / "backend" / "server.py"),
+                "--port", str(port), "--data-dir", str(data_dir), "--base-path", base_path or "/",
+            ],
             cwd=project,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -57,7 +60,7 @@ def launch(data_dir):
         try:
             for _ in range(50):
                 try:
-                    Client().request("/api/session")
+                    Client().request(base_path + "/api/session")
                     break
                 except (URLError, OSError):
                     if process.poll() is not None:
@@ -678,5 +681,19 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             {**entry, "avatarUrl": reset["avatarUrl"], "nickname": reset["nickname"]} if entry["userId"] == owner_id
             else entry for entry in needs
         ]
+
+        legacy_browser = Client()
+        credentials = {"username": reset["username"], "password": password}
+        legacy_browser.request("/api/auth/login", "POST", credentials)
+        legacy_browser.request("/api/profile", "PATCH", {"avatar": {"image": b64encode(upload).decode("ascii")}})
+
+    with launch(data_dir, base_path="/wishforge"):
+        member = legacy_browser.request("/wishforge/api/auth/login", "POST", credentials)["user"]
+        assert member["id"] == reset["id"]
+        assert member["avatarUrl"].startswith("/wishforge/api/profile/avatar?v=")
+        assert legacy_browser.request("/wishforge/api/inbox/count") == {"unreadCount": 0}
+        assert legacy_browser.request(member["avatarUrl"]) == upload
+        legacy_browser.request("/wishforge/api/auth/logout", "POST", {})
+        assert legacy_browser.request("/wishforge/api/session")["user"] is None
 
 print("API flow passed: registration and login, profiles, messaging, discussions, publishing and deletion history, moderation, wishes, queues and migration.")
