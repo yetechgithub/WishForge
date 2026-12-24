@@ -21,6 +21,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     token BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS session_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS submission_receipts (
+    actor_id INTEGER NOT NULL, path TEXT NOT NULL, request_key TEXT NOT NULL,
+    body_digest BLOB NOT NULL, status INTEGER NOT NULL, response TEXT NOT NULL, expires INTEGER NOT NULL,
+    PRIMARY KEY (actor_id, path, request_key)
+);
+CREATE INDEX IF NOT EXISTS submission_receipt_expiry ON submission_receipts(expires);
+CREATE TABLE IF NOT EXISTS member_logins (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    first_login_at TEXT NOT NULL, last_login_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY CHECK (id = 1), number INTEGER NOT NULL CHECK (number > 0), draw_at TEXT
 );
@@ -33,6 +43,10 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS post_user ON posts(user_id);
 CREATE INDEX IF NOT EXISTS post_role ON posts(role, id DESC);
+CREATE TABLE IF NOT EXISTS demand_completions (
+    post_id INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+    completed_at TEXT NOT NULL, result_url TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS post_history (
     id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,
     action TEXT NOT NULL CHECK (action IN ('publish', 'delete')),

@@ -220,6 +220,18 @@ body:has(#view-market:not([hidden])) main { min-height: 0; }
 .page-heading p { margin-top: 8px; color: var(--sub); }
 .page-heading .button { flex: none; }
 .market-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.market-header-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  inline-size: min(100%, 288px);
+  gap: 6px;
+}
+.market-header-actions:has(#market-list-switch[hidden]) { inline-size: min(100%, 190px); }
+.market-header-actions .button { padding-inline: 6px; white-space: nowrap; }
+.market-header-actions .button-secondary { background: #f8fbff; }
+.market-header-actions .button-secondary:hover { background: var(--blue-pale); }
+.market-login { display: flex; inline-size: max-content; margin: 10px auto 0; }
 .count { color: var(--sub); font-size: 14px; }
 .empty { padding: 20px 15px; text-align: center; background: var(--page); border: 1px dashed #cad9f1; border-radius: 12px; color: var(--sub); }
 .post-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; }
@@ -247,6 +259,8 @@ body:has(#view-market:not([hidden])) main { min-height: 0; }
 .post[data-category="许愿池"] { --post-bg: #f2edff; --post-line: #ded2fa; --post-accent: #5a3794; }
 .post:has(.post-open):hover { border-color: var(--post-accent); }
 .post-top { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; gap: 8px; }
+.post-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.post-completed { flex: none; padding: 1px 6px; border-radius: 999px; background: #d8f0e4; color: #185640; font-size: 11px; font-weight: 750; white-space: nowrap; }
 .post-meta {
   display: grid;
   grid-template-columns: min(8.5em, 42%) minmax(0, 1fr) max-content;
@@ -277,6 +291,11 @@ body:has(#view-market:not([hidden])) main { min-height: 0; }
 .post-open:focus-visible { outline: 0; }
 .post-open:focus-visible::after { outline: 2px solid var(--blue); outline-offset: 1px; }
 .post-open:hover { text-decoration: underline; }
+.post-result { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--sub); font-size: 12px; }
+.post-result-address { position: relative; z-index: 1; min-width: 0; overflow-wrap: anywhere; }
+.post-result-open { position: relative; z-index: 1; display: inline-flex; flex: none; align-items: center; min-height: 26px; padding: 2px 8px; border-radius: 6px; background: var(--blue-pale); color: var(--blue-deep); font-weight: 750; }
+.post-result-open:hover { background: var(--line); }
+#post-detail-result { margin-bottom: 11px; }
 .post-owner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .button-danger-secondary { border-color: #e4bdc5; background: #fff; color: #a5263b; }
 .button-danger-secondary:hover { background: #fff1f3; }
@@ -399,17 +418,8 @@ dialog {
 dialog::backdrop { background: #08182b86; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .dialog-heading h2 { font-size: 24px; line-height: 1.2; }
-#owned-posts-dialog { width: min(650px, calc(100% - 26px)); padding: clamp(15px, 4vw, 26px); overflow: hidden; }
-#owned-posts-dialog[open] { display: flex; flex-direction: column; }
-#owned-posts-dialog .dialog-heading { flex: none; }
-.owned-posts-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.owned-posts-scroll { min-height: 0; padding: 4px; margin-inline: -4px; overflow-y: auto; overscroll-behavior-y: contain; }
-.owned-posts-scroll .post-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.owned-posts-login { display: flex; width: max-content; margin: 12px auto 0; }
-#owned-posts-notice { flex: none; margin-bottom: 8px; padding: 6px 10px; border-radius: 8px; background: #eaf7f1; color: #1f6550; font-size: 13px; }
 #post-dialog { width: min(650px, calc(100% - 26px)); padding: clamp(15px, 4vw, 26px); }
 #post-dialog .dialog-heading { margin-bottom: 14px; }
-#post-back-to-owned { margin-inline-start: auto; }
 #post-detail-title:focus { outline: none; }
 .post-detail-status, .post-comments-empty { color: var(--sub); font-size: 14px; }
 .post-detail-meta, .post-comment-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; color: var(--sub); font-size: 12px; }

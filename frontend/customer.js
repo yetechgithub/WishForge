@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const appBasePath = (window.WISH_POOL_BASE_PATH ?? new URL('./', document.baseURI).pathname).replace(/\/+$/, '');
 const rememberedUsernameKey = 'wish_pool_remembered_username';
 const marketRoutePattern = /^#\/m\/(need|give)(\/mine)?$/;
+const completedDemandRoute = '#/m/need/completed';
 const market = {
   need: {
     title: '需求市场',
@@ -11,7 +12,7 @@ const market = {
     description: '找服务 / 求指导 / 找产品',
     latest: '最新需求',
     publish: '发布需求',
-    empty: '暂时还没有发布的需求。',
+    empty: '暂时没有待完成的需求。',
     categories: ['开发', '指导', '产品和服务', '其他需求'],
   },
   give: {
@@ -43,14 +44,17 @@ let detailVersion = 0;
 let memberProfileVersion = 0;
 let afterAuth = null;
 let routeVersion = 0;
-let ownedPostsRole = 'need';
-let ownedPostsVersion = 0;
 let sessionVersion = 0;
+let sessionRefresh = null;
+const retryKeys = new Map();
+const supportRetryKeys = new Map();
+const publicPostRequests = new Map();
 let noticeTimer;
 let refreshingActivity = false;
 let activitySyncFailed = false;
 let currentWish = null;
 let wishReadVersion = 0;
+let wishRefresh = null;
 let wishBusy = false;
 let avatarChoice = null;
 let avatarBlob = null;
@@ -62,25 +66,66 @@ let inboxRevision = 0;
 let inboxRefresh = null;
 let inboxRead = null;
 let inboxMessages = [];
+let inboxLoaded = false;
 let inboxRenderedKey = '';
+
+function retryEntries(path, method) {
+  if (method !== 'POST') return null;
+  if (path === '/api/support/messages') return supportRetryKeys;
+  if (path === '/api/posts' || path === '/api/inbox' || /^\/api\/posts\/\d+\/comments$/.test(path)) return retryKeys;
+  return null;
+}
+
+function makeRetryKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+function retryKey(entries, signature) {
+  const previous = entries.get(signature);
+  const now = Date.now();
+  if (previous && now - previous.createdAt < 24 * 60 * 60 * 1000) return previous;
+
+  const entry = { key: makeRetryKey(), createdAt: now };
+  entries.delete(signature);
+  entries.set(signature, entry);
+  if (entries.size > 32) entries.delete(entries.keys().next().value);
+  return entry;
+}
 
 async function api(path, method = 'GET', values) {
   const requestSession = sessionVersion;
+  const body = values ? JSON.stringify(values) : undefined;
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  const entries = body && typeof crypto?.getRandomValues === 'function' ? retryEntries(path, method) : null;
+  const signature = entries ? path + ' ' + body : '';
+  const entry = entries ? retryKey(entries, signature) : null;
+  if (entry) headers['Idempotency-Key'] = entry.key;
   let response;
   try {
     response = await fetch(appBasePath + path, {
       method,
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: values ? { 'Content-Type': 'application/json' } : {},
-      body: values ? JSON.stringify(values) : undefined,
+      headers,
+      body,
     });
   } catch {
     throw new Error('暂时无法连接服务，请稍后重试。');
   }
 
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) {
+  const validBody = data && typeof data === 'object' && !Array.isArray(data);
+  const confirmed = response.ok && validBody && (!entry || data.received === true
+    || [data.post?.id, data.comment?.id, data.message?.id].some(Number.isSafeInteger));
+  const rejected = !response.ok && validBody && response.status >= 400 && response.status < 500
+    && response.status !== 408 && typeof data.error === 'string';
+  if ((confirmed || rejected) && entry && entries.get(signature) === entry) entries.delete(signature);
+  if (!confirmed) {
     if (response.status === 401 && requestSession === sessionVersion && !path.startsWith('/api/auth/')) {
       if (path === '/api/profile') void syncUser();
       else updateUser(null);
@@ -118,10 +163,10 @@ function formatDate(value, formatter = chinaTime) {
   return Number.isNaN(date.getTime()) ? '' : formatter.format(date);
 }
 
-function openDialog(id, { overOwnedPosts = false } = {}) {
+function openDialog(id) {
   const dialog = $(id);
   if (dialog.open) return;
-  const other = document.querySelector(overOwnedPosts ? 'dialog[open]:not(#owned-posts-dialog)' : 'dialog[open]');
+  const other = document.querySelector('dialog[open]');
   if (other) other.close();
   dialog.showModal();
 }
@@ -206,19 +251,16 @@ function updateUser(currentUser) {
   if (user) showAvatar('member-avatar', user.avatarUrl || presetAvatar(1));
   else $('member-avatar').removeAttribute('src');
   if (previousId !== user?.id) {
+    retryKeys.clear();
     resetInbox();
     void refreshInbox();
-    if ($('owned-posts-dialog').open) {
-      if ($('member-profile-dialog').open) $('member-profile-dialog').close();
-      if ($('post-dialog').open) $('post-dialog').close();
-      void refreshOwnedDialog();
-    } else if ($('post-dialog').open && detailPost) void showPostDetail(detailPost);
+    if ($('post-dialog').open && detailPost) void showPostDetail(detailPost);
     wishReadVersion++;
     showCurrentWish(null);
     if (previousId) $('wish-content').value = '';
     setError('wish-error');
     if (location.hash === '#/luck') void syncCurrentWish();
-    if (location.hash === '#/profile') void route();
+    if (location.hash === '#/profile' || marketRoutePattern.exec(location.hash)?.[2]) void route();
   }
 }
 
@@ -239,12 +281,19 @@ function getRememberedUsername() {
 }
 
 async function syncUser(showError = false) {
-  const sessionRequest = sessionVersion;
+  if (sessionRefresh?.version === sessionVersion) {
+    sessionRefresh.showError ||= showError;
+    return;
+  }
+  const request = { version: sessionVersion, showError };
+  sessionRefresh = request;
   try {
     const result = await api('/api/session');
-    if (sessionRequest === sessionVersion) updateUser(result.user);
+    if (request.version === sessionVersion) updateUser(result.user);
   } catch {
-    if (showError) notice('暂时无法读取登录状态，请稍后重试。');
+    if (request.showError && request.version === sessionVersion) notice('暂时无法读取登录状态，请稍后重试。');
+  } finally {
+    if (sessionRefresh === request) sessionRefresh = null;
   }
 }
 
@@ -269,7 +318,7 @@ function showAuthView(mode) {
 function showAuth() {
   showAuthView('login');
   $('auth-username').value = getRememberedUsername();
-  openDialog('auth-dialog', { overOwnedPosts: true });
+  openDialog('auth-dialog');
   $('auth-username').focus();
 }
 
@@ -386,6 +435,7 @@ function resetInbox() {
   inboxRefresh = null;
   inboxRead = null;
   inboxMessages = [];
+  inboxLoaded = false;
   inboxRenderedKey = '';
   inboxKind = 'system';
   $('inbox-dialog').close();
@@ -445,13 +495,40 @@ function renderInbox() {
   $('inbox-reply').hidden = inboxKind !== 'conversation';
 }
 
+async function markInboxRead() {
+  const dialog = $('inbox-dialog');
+  if (!user || !dialog.open || document.hidden || inboxRefresh || inboxRead) return;
+  const kind = inboxKind;
+  const latestUnread = inboxMessages.find((message) => message.kind === kind && message.unread);
+  if (!latestUnread) return;
+
+  const revision = inboxRevision;
+  const reading = api('/api/inbox/read', 'POST', { kind, throughId: latestUnread.id });
+  inboxRead = reading;
+  try {
+    const { unreadCount } = await reading;
+    if (revision !== inboxRevision) return;
+    setInboxCount(unreadCount);
+    for (const message of inboxMessages) {
+      if (message.kind === kind && message.id <= latestUnread.id) message.unread = false;
+    }
+    if (dialog.open) renderInbox();
+  } catch (error) {
+    if (revision === inboxRevision && dialog.open) $('inbox-status').textContent = error.message;
+  } finally {
+    if (inboxRead === reading) {
+      inboxRead = null;
+      if (!inboxRefresh && inboxKind !== kind) void markInboxRead();
+    }
+  }
+}
+
 async function refreshInbox(showLoading = false, force = false) {
   if (!user) return;
   const dialog = $('inbox-dialog');
   const open = dialog.open;
-  const kind = inboxKind;
-  if (!force && inboxRefresh?.open === open && inboxRefresh.kind === kind) return;
-  const request = { open, kind };
+  if (!force && inboxRefresh?.open === open) return;
+  const request = { open };
   inboxRefresh = request;
   if (showLoading) $('inbox-status').textContent = '正在读取消息';
 
@@ -461,29 +538,18 @@ async function refreshInbox(showLoading = false, force = false) {
     const result = await api(open ? '/api/inbox' : '/api/inbox/count');
     if (inboxRefresh !== request) return;
     setInboxCount(result.unreadCount);
-    if (!open || !dialog.open) return;
-    inboxMessages = result.messages;
-    renderInbox();
-
-    const latestUnread = inboxMessages.find((message) => message.kind === kind && message.unread);
-    if (latestUnread && !document.hidden) {
-      const reading = api('/api/inbox/read', 'POST', { kind, throughId: latestUnread.id });
-      inboxRead = reading;
-      const { unreadCount } = await reading.finally(() => {
-        if (inboxRead === reading) inboxRead = null;
-      });
-      if (inboxRefresh !== request) return;
-      setInboxCount(unreadCount);
-      for (const message of inboxMessages) {
-        if (message.kind === kind && message.id <= latestUnread.id) message.unread = false;
-      }
-      if (dialog.open) renderInbox();
+    if (open && dialog.open) {
+      inboxMessages = result.messages;
+      inboxLoaded = true;
+      renderInbox();
     }
   } catch (error) {
     if (inboxRefresh === request && open && dialog.open) $('inbox-status').textContent = error.message;
+    return;
   } finally {
     if (inboxRefresh === request) inboxRefresh = null;
   }
+  if (open) void markInboxRead();
 }
 
 function openInbox() {
@@ -491,7 +557,7 @@ function openInbox() {
   openDialog('inbox-dialog');
   renderInbox();
   if (inboxKind === 'conversation') $('inbox-list').scrollTop = $('inbox-list').scrollHeight;
-  void refreshInbox(!inboxMessages.length);
+  void refreshInbox(!inboxLoaded);
   dialog.querySelector('[aria-pressed="true"]').focus();
 }
 
@@ -504,7 +570,8 @@ document.querySelectorAll('[data-inbox-kind]').forEach((button) => {
     if (inboxKind === button.dataset.inboxKind) return;
     inboxKind = button.dataset.inboxKind;
     renderInbox();
-    void refreshInbox(!inboxMessages.length);
+    if (inboxLoaded) void markInboxRead();
+    else void refreshInbox(true);
   });
 });
 
@@ -729,11 +796,40 @@ function bindLogout(id, relogin) {
 bindLogout('logout', false);
 bindLogout('reauth', true);
 
-function addPost(post) {
+function isCompletedDemand(post) {
+  return post.role === 'need' && Boolean(post.completedAt);
+}
+
+function renderPostResult(container, post) {
+  container.replaceChildren();
+  container.hidden = true;
+  if (!isCompletedDemand(post) || typeof post.resultUrl !== 'string' || !/^https?:\/\//i.test(post.resultUrl)) return;
+
+  let url;
+  try {
+    url = new URL(post.resultUrl);
+  } catch {
+    return;
+  }
+  if (url.username || url.password || !url.hostname) return;
+
+  const address = element('span', 'post-result-address', post.resultUrl);
+  const open = element('a', 'post-result-open', '打开');
+  open.href = url.href;
+  open.target = '_blank';
+  open.rel = 'noopener noreferrer';
+  open.setAttribute('aria-label', '打开 ' + url.hostname + '（新标签页）');
+  container.append(address, open);
+  container.hidden = false;
+}
+
+function addPost(post, showResult = false) {
   const card = element('article', 'post');
   card.dataset.postId = post.id;
   const top = element('div', 'post-top');
+  const title = element('div', 'post-title');
   const content = element('p', 'post-summary');
+  title.append(content, element('span', 'post-completed', '已完成'));
   const meta = element('div', 'post-meta');
   const time = element('time', '', formatDate(post.createdAt, cardTime));
   time.dateTime = post.createdAt;
@@ -743,8 +839,9 @@ function addPost(post) {
   detail.type = 'button';
   detail.setAttribute('aria-haspopup', 'dialog');
   detail.addEventListener('click', () => showPostDetail(post));
-  top.append(content, detail);
+  top.append(title, detail);
   card.append(top, meta);
+  if (showResult) card.append(element('div', 'post-result'));
   updatePostCard(card, post);
   return card;
 }
@@ -755,9 +852,22 @@ function updatePostCard(card, post) {
   card.querySelector('.post-summary').textContent = summary;
   card.querySelector('.chip').textContent = post.category;
   card.querySelector('.post-open')?.setAttribute('aria-label', '点击查看：' + summary);
+  card.querySelector('.post-completed').hidden = !isCompletedDemand(post);
+  const result = card.querySelector('.post-result');
+  if (result) renderPostResult(result, post);
 }
 
-async function loadPosts(role, version, onHome) {
+function requestPublicPosts(role) {
+  const pending = publicPostRequests.get(role);
+  if (pending) return pending;
+  const request = api('/api/posts?role=' + role).finally(() => {
+    if (publicPostRequests.get(role) === request) publicPostRequests.delete(role);
+  });
+  publicPostRequests.set(role, request);
+  return request;
+}
+
+async function loadPosts(role, version, onHome, completedOnly = false) {
   const list = $(onHome ? 'home-posts' : 'market-posts');
   const empty = $(onHome ? 'home-empty' : 'market-empty');
   const viewAll = onHome ? $('home-view-all') : null;
@@ -770,25 +880,26 @@ async function loadPosts(role, version, onHome) {
     scrollRegion.hidden = true;
   } else $('market-count').textContent = '';
   try {
-    const { posts } = await api('/api/posts?role=' + role);
+    const { posts } = await requestPublicPosts(role);
     if (version !== routeVersion) return;
-    list.replaceChildren(...posts.map(addPost));
-    empty.hidden = posts.length > 0;
-    if (!empty.hidden) empty.textContent = market[role].empty;
+    const visiblePosts = posts.filter((post) => isCompletedDemand(post) === completedOnly);
+    list.replaceChildren(...visiblePosts.map((post) => addPost(post, completedOnly)));
+    empty.hidden = visiblePosts.length > 0;
+    if (!empty.hidden) empty.textContent = completedOnly ? '暂时还没有已完成的需求。' : market[role].empty;
     if (onHome) {
-      viewAll.hidden = !posts.length;
-      scrollRegion.hidden = !posts.length;
+      viewAll.hidden = !visiblePosts.length;
+      scrollRegion.hidden = !visiblePosts.length;
       scrollRegion.scrollTop = 0;
-    } else $('market-count').textContent = '共 ' + posts.length + ' 条';
+    } else $('market-count').textContent = '共 ' + visiblePosts.length + ' 条';
   } catch (error) {
     if (version === routeVersion) empty.textContent = error.message;
   }
 }
 
-async function loadOwnedPosts(role, onProfile, isCurrent) {
-  const list = $(onProfile ? 'profile-history-posts' : 'owned-posts-list');
-  const status = $(onProfile ? 'profile-history-status' : 'owned-posts-status');
-  const count = $(onProfile ? 'profile-history-count' : 'owned-posts-count');
+async function loadOwnedPosts(role, version, onProfile = false) {
+  const list = $(onProfile ? 'profile-history-posts' : 'market-posts');
+  const status = $(onProfile ? 'profile-history-status' : 'market-empty');
+  const count = $(onProfile ? 'profile-history-count' : 'market-count');
   list.replaceChildren();
   status.hidden = false;
   count.textContent = '';
@@ -800,7 +911,7 @@ async function loadOwnedPosts(role, onProfile, isCurrent) {
 
   try {
     const { posts } = await api('/api/posts/mine?role=' + role);
-    if (!isCurrent()) return;
+    if (version !== routeVersion) return;
     list.replaceChildren(...posts.map((post) => {
       const card = addPost(post);
       const identity = card.querySelector('.post-author');
@@ -812,59 +923,24 @@ async function loadOwnedPosts(role, onProfile, isCurrent) {
     status.hidden = posts.length > 0;
     if (posts.length) count.textContent = '共 ' + posts.length + ' 条';
   } catch (error) {
-    if (isCurrent()) status.textContent = error.message;
+    if (version === routeVersion) status.textContent = error.message;
   }
 }
 
-function loadProfileHistory(version) {
-  return loadOwnedPosts('need', true, () => version === routeVersion);
-}
-
-async function refreshOwnedDialog() {
-  const dialog = $('owned-posts-dialog');
-  const version = ++ownedPostsVersion;
-  const isCurrent = () => dialog.open && version === ownedPostsVersion;
-  const scroll = dialog.querySelector('.owned-posts-scroll');
-  const scrollTop = scroll.scrollTop;
-  $('owned-posts-login').hidden = Boolean(user);
-  await loadOwnedPosts(ownedPostsRole, false, isCurrent);
-  if (isCurrent()) scroll.scrollTop = scrollTop;
-}
-
-function openOwnedDialog(role) {
-  ownedPostsRole = role;
-  const dialog = $('owned-posts-dialog');
-  $('owned-posts-title').textContent = market[role].mine;
-  const notice = $('owned-posts-notice');
-  notice.hidden = true;
-  notice.textContent = '';
-  openDialog('owned-posts-dialog');
-  dialog.querySelector('.owned-posts-scroll').scrollTop = 0;
-  $('owned-posts-title').focus({ preventScroll: true });
-  void refreshOwnedDialog();
-}
-
-document.querySelectorAll('[data-owned-role]').forEach((button) => {
-  button.addEventListener('click', () => openOwnedDialog(button.dataset.ownedRole));
-});
-$('owned-posts-login').addEventListener('click', () => {
+$('market-login').addEventListener('click', () => {
   requireUser(() => {
-    if ($('owned-posts-dialog').open) $('owned-posts-title').focus({ preventScroll: true });
+    if (marketRoutePattern.exec(location.hash)?.[2]) $('market-post-scroll').focus({ preventScroll: true });
   });
-});
-$('owned-posts-dialog').addEventListener('close', () => {
-  if ($('owned-posts-dialog').open) return;
-  ownedPostsVersion++;
-  $('owned-posts-list').replaceChildren();
 });
 
 function route() {
   const version = ++routeVersion;
   const path = location.hash;
   const marketRoute = marketRoutePattern.exec(path);
-  const role = marketRoute?.[1];
-  const legacyOwnedRoute = Boolean(marketRoute?.[2]);
-  const isMarket = Boolean(marketRoute);
+  const completedOnly = path === completedDemandRoute;
+  const role = completedOnly ? 'need' : marketRoute?.[1];
+  const mineOnly = Boolean(marketRoute?.[2]);
+  const isMarket = Boolean(role);
   const isProfile = path === '#/profile' && Boolean(user);
   let view = 'home';
   if (isProfile) view = 'profile';
@@ -892,26 +968,32 @@ function route() {
   if (isProfile) {
     resetAccountForm();
     $('account-title').focus({ preventScroll: true });
-    return loadProfileHistory(version);
+    return loadOwnedPosts('need', version, true);
   }
   if (isMarket) {
     const labels = market[role];
     $('market-title').textContent = labels.title;
     $('market-description').textContent = labels.description;
-    $('market-list-title').textContent = labels.latest;
+    let listTitle = labels.latest;
+    if (completedOnly) listTitle = '已完成需求';
+    if (mineOnly) listTitle = labels.mine;
+    $('market-list-title').textContent = listTitle;
+    const listSwitch = $('market-list-switch');
+    listSwitch.hidden = role !== 'need';
+    listSwitch.href = completedOnly ? '#/m/need' : completedDemandRoute;
+    listSwitch.textContent = completedOnly ? labels.latest : '已完成需求';
     $('market-publish').textContent = labels.publish;
     const mineLink = $('market-mine');
-    mineLink.dataset.ownedRole = role;
-    mineLink.textContent = labels.mine;
+    const marketPath = '#/m/' + role;
+    mineLink.href = mineOnly ? marketPath : marketPath + '/mine';
+    mineLink.textContent = mineOnly ? labels.latest : labels.mine;
+    $('market-login').hidden = !mineOnly || Boolean(user);
     const scrollRegion = $('market-post-scroll');
-    scrollRegion.setAttribute('aria-label', labels.latest);
+    scrollRegion.setAttribute('aria-label', listTitle);
     scrollRegion.scrollTop = 0;
     $('market-publish').onclick = () => showPublish(role);
-    if (legacyOwnedRoute) {
-      history.replaceState(history.state, '', '#/m/' + role);
-      openOwnedDialog(role);
-    }
-    return loadPosts(role, version, false);
+    if (mineOnly) return loadOwnedPosts(role, version);
+    return loadPosts(role, version, false, completedOnly);
   }
   if (view === 'home') return loadPosts('need', version, true);
   if (view === 'rules') {
@@ -922,11 +1004,6 @@ function route() {
 }
 
 window.addEventListener('hashchange', () => {
-  if ($('owned-posts-dialog').open) {
-    for (const id of ['member-profile-dialog', 'post-dialog', 'auth-dialog', 'owned-posts-dialog']) {
-      if ($(id).open) $(id).close();
-    }
-  }
   window.scrollTo(0, 0);
   void route();
 });
@@ -944,10 +1021,11 @@ function showPublish(role) {
 bindForm('publish-form', 'publish-error', async (values) => {
   values.role = publishRole;
   await api('/api/posts', 'POST', values);
+  publicPostRequests.delete(values.role);
   $('publish-dialog').close();
   notice(publishRole === 'give' ? '服务已入驻' : '已发布');
   const target = '#/m/' + publishRole;
-  if (location.hash === target) await route();
+  if (location.hash === target || location.hash === target + '/mine') await route();
   else location.hash = target;
 });
 
@@ -1020,8 +1098,10 @@ function renderPostDetail(post, comments, queue) {
     element('time', '', formatDate(post.createdAt)),
     element('span', 'chip', post.category),
   );
+  if (isCompletedDemand(post)) meta.append(element('span', 'post-completed', '已完成'));
   if (post.active === false) meta.append(element('span', 'profile-post-status', '已隐藏'));
   $('post-detail-body').textContent = post.content;
+  renderPostResult($('post-detail-result'), post);
   $('post-edit-toggle').hidden = !post.canEdit;
   $('post-delete').hidden = !post.canEdit;
   $('post-owner-actions').hidden = !post.canEdit;
@@ -1051,8 +1131,7 @@ async function showPostDetail(post) {
   setError('post-queue-error');
   setError('post-comment-error');
   $('post-comment-form').reset();
-  $('post-back-to-owned').hidden = !$('owned-posts-dialog').open;
-  openDialog('post-dialog', { overOwnedPosts: true });
+  openDialog('post-dialog');
   $('post-dialog').scrollTop = 0;
   $('post-detail-title').focus({ preventScroll: true });
   try {
@@ -1093,21 +1172,15 @@ $('post-delete').addEventListener('click', async () => {
   setError('post-delete-error');
   try {
     await api('/api/posts/' + post.id, 'DELETE', {});
+    publicPostRequests.delete(post.role);
     if (ownerId !== user?.id) return;
     if (post.isWish) {
       wishReadVersion++;
       if (currentWish?.postId === post.id) showCurrentWish(null);
     }
-    const closeDetail = version === detailVersion && $('post-dialog').open;
-    if (closeDetail) $('post-dialog').close();
-    if ($('owned-posts-dialog').open && ownedPostsRole === post.role) {
-      const status = $('owned-posts-notice');
-      status.textContent = kind + '已删除';
-      status.hidden = false;
-      if (closeDetail) $('owned-posts-title').focus({ preventScroll: true });
-      void refreshOwnedDialog();
-    } else notice(kind + '已删除');
-    if (location.hash === '#/profile') void loadProfileHistory(routeVersion);
+    if (version === detailVersion && $('post-dialog').open) $('post-dialog').close();
+    notice(kind + '已删除');
+    if (location.hash === '#/profile') void loadOwnedPosts('need', routeVersion, true);
     else {
       const scroll = $('market-post-scroll');
       const scrollTop = scroll.scrollTop;
@@ -1130,6 +1203,7 @@ bindForm('post-edit-form', 'post-edit-error', async (values) => {
   const id = detailPost.id;
   try {
     const { post } = await api('/api/posts/' + id, 'PATCH', values);
+    publicPostRequests.delete(post.role);
     if (post.isWish && currentWish?.postId === post.id) {
       wishReadVersion++;
       showCurrentWish({ ...currentWish, content: post.content });
@@ -1175,8 +1249,10 @@ bindForm('post-comment-form', 'post-comment-error', async (values) => {
   try {
     const { comment } = await api('/api/posts/' + post.id + '/comments', 'POST', values);
     if (version !== detailVersion || !$('post-dialog').open) return;
-    detailPost.comments.push(comment);
-    renderPostComments(detailPost.comments);
+    if (!detailPost.comments.some((existing) => existing.id === comment.id)) {
+      detailPost.comments.push(comment);
+      renderPostComments(detailPost.comments);
+    }
     $('post-comment-form').reset();
     notice('留言已发布');
   } catch (error) {
@@ -1225,6 +1301,7 @@ async function syncActivity() {
   });
   renderCountdown();
   if (previousNumber !== undefined && previousNumber !== activity?.number) {
+    wishReadVersion++;
     if (currentWish && currentWish.activityNumber !== activity.number) showCurrentWish(null);
     void syncCurrentWish();
   }
@@ -1246,35 +1323,41 @@ function showCurrentWish(wish) {
 }
 
 async function syncCurrentWish() {
-  if (!user || wishBusy || location.hash !== '#/luck') return;
+  if (!user || wishBusy || location.hash !== '#/luck' || wishRefresh === wishReadVersion) return;
   const version = ++wishReadVersion;
+  wishRefresh = version;
   try {
     const { wish } = await api('/api/wishes/current');
     if (version === wishReadVersion) showCurrentWish(wish);
   } catch (error) {
     if (version === wishReadVersion && $('wish-error').hidden) setError('wish-error', error.message);
+  } finally {
+    if (wishRefresh === version) wishRefresh = null;
   }
 }
 
 async function changeWish(path, values, onSuccess) {
   const userId = user?.id;
-  wishReadVersion++;
+  const version = ++wishReadVersion;
+  let saved = false;
   wishBusy = true;
   updateWishControls();
   setError('wish-error');
   try {
     const { wish } = await api(path, 'POST', values);
+    publicPostRequests.delete('need');
+    saved = true;
     if (userId === user?.id) {
-      showCurrentWish(wish);
+      if (version === wishReadVersion) showCurrentWish(wish);
       onSuccess();
     }
-    if (!$('view-home').hidden || location.hash === '#/m/need') void route();
+    if (!$('view-home').hidden || marketRoutePattern.exec(location.hash)?.[1] === 'need') void route();
   } catch (error) {
     if (userId === user?.id) setError('wish-error', error.message);
   } finally {
     wishBusy = false;
     updateWishControls();
-    void syncCurrentWish();
+    if (!saved || version !== wishReadVersion) void syncCurrentWish();
   }
 }
 
@@ -1315,19 +1398,21 @@ $('home-hero').addEventListener('click', (event) => {
   layer.append(wave);
 });
 
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    void syncActivity();
-    void syncUser();
-    void syncCurrentWish();
-    void refreshInbox();
-  }
-});
-window.addEventListener('focus', () => {
+let lastResumeRefresh = -Infinity;
+function refreshOnResume() {
+  const now = performance.now();
+  if (document.hidden || now - lastResumeRefresh < 750) return;
+  lastResumeRefresh = now;
   void syncUser();
   void syncCurrentWish();
   void refreshInbox();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void syncActivity();
+  refreshOnResume();
 });
+window.addEventListener('focus', refreshOnResume);
 setInterval(() => {
   if (!document.hidden) void refreshInbox();
 }, 30000);
