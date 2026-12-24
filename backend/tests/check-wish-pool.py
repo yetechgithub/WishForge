@@ -1,9 +1,12 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from datetime import datetime
 from http.cookiejar import CookieJar
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from uuid import uuid4
 from base64 import b64encode
 import json
 import socket
@@ -82,6 +85,10 @@ def expected_queue(position, *members):
     return {"count": len(members), "position": position, "members": list(members)}
 
 
+def submission_headers():
+    return {"Idempotency-Key": str(uuid4())}
+
+
 password = "local-fixture-93"
 reader = Client()
 administrator = Client()
@@ -123,7 +130,19 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             "/api/support/messages", "POST", support, status=403,
             extra_headers={"Origin": "https://example.invalid"},
         )
-        assert reader.request("/api/support/messages", "POST", support, status=201) == {"received": True}
+        support_submission = submission_headers()
+
+        def send_support():
+            return Client().request("/api/support/messages", "POST", support, status=201, extra_headers=support_submission)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_support = pool.submit(send_support)
+            retried_support = pool.submit(send_support)
+            assert first_support.result() == retried_support.result() == {"received": True}
+        reader.request(
+            "/api/support/messages", "POST", {**support, "content": "不同提交内容"},
+            status=409, extra_headers=support_submission,
+        )
         additional_support = {**support, "contact": "fixtureReply", "content": "补充说明\n可以通过这个微信联系。"}
         assert reader.request("/api/support/messages", "POST", additional_support, status=201) == {"received": True}
         assert reader.request("/api/session")["user"] is None
@@ -131,6 +150,9 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         reader.request("/api/admin/support-messages", status=401)
         reader.request("/api/admin/support-count", status=401)
         assert administrator.request("/api/admin/support-count") == {"count": 2}
+        message_counts_url = "/api/admin/message-counts"
+        reader.request(message_counts_url, status=401)
+        assert administrator.request(message_counts_url) == {"supportCount": 2, "unreadCount": 0, "byUser": {}}
         inbox = administrator.request("/api/admin/support-messages")["messages"]
         assert [message["content"] for message in inbox] == [additional_support["content"], support["content"]]
         assert [message["contact"] for message in inbox] == ["fixtureReply", "fixtureNeed"]
@@ -181,6 +203,18 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert "phone" not in original and "phone" not in buyer.request("/api/session")["user"]
         assert not administrator.request("/api/admin/users?role=need")["users"]
         assert not administrator.request("/api/admin/users?role=give")["users"]
+        reader.request("/api/admin/users", status=401)
+        all_users = {person["id"]: person for person in administrator.request("/api/admin/users")["users"]}
+        assert set(all_users) == {original["id"], provider_id}
+        buyer_admin_url = f"/api/admin/users/{original['id']}"
+        buyer_registration = all_users[original["id"]]
+        assert buyer_registration["phone"] == "+8613800000000"
+        assert buyer_registration["roles"] == ["member"] and buyer_registration["postCount"] == 0
+        first_login_at = buyer_registration["firstLoginAt"]
+        assert datetime.fromisoformat(first_login_at).tzinfo is not None
+        assert buyer_registration["lastLoginAt"] == first_login_at
+        for person in all_users.values():
+            assert not person.keys() & {"password", "passwordHash", "salt", "token", "username_key"}
         buyer.request("/api/admin/support-messages", status=401)
         buyer.request(history_url, status=401)
         reader.request(
@@ -204,9 +238,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         admin_inbox_url = f"/api/admin/inbox?userId={buyer_id}"
         admin_inbox_count = "/api/admin/inbox/count"
         assert buyer.request("/api/inbox") == {"messages": [], "unreadCount": 0}
-        notification = administrator.request("/api/admin/inbox", "POST", {
-            "userId": buyer_id, "kind": "system", "content": "测试活动通知",
-        })["message"]
+        notification_values = {"userId": buyer_id, "kind": "system", "content": "测试活动通知"}
+        notification_submission = submission_headers()
+        notification = administrator.request(
+            "/api/admin/inbox", "POST", notification_values, extra_headers=notification_submission,
+        )["message"]
+        buyer.request("/api/admin/inbox", "POST", notification_values, status=401, extra_headers=notification_submission)
+        assert administrator.request(
+            "/api/admin/inbox", "POST", notification_values, extra_headers=notification_submission,
+        ) == {"message": notification}
         conversation = administrator.request("/api/admin/inbox", "POST", {
             "userId": buyer_id, "kind": "conversation", "content": "有需要可以回复官方",
         })["message"]
@@ -224,13 +264,21 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             "kind": "conversation", "throughId": conversation["id"],
         }) == {"unreadCount": 1}
         assert buyer.request("/api/inbox/count") == {"unreadCount": 1}
-        reply = buyer.request("/api/inbox", "POST", {"content": "收到，谢谢", "kind": "system"}, status=201)["message"]
+        reply_values = {"content": "收到，谢谢", "kind": "system"}
+        reply_submission = submission_headers()
+        reply = buyer.request("/api/inbox", "POST", reply_values, status=201, extra_headers=reply_submission)["message"]
+        assert buyer.request(
+            "/api/inbox", "POST", reply_values, status=201, extra_headers=reply_submission,
+        ) == {"message": reply}
         assert reply["kind"] == "conversation" and reply["sentByMe"] and not reply["unread"]
         admin_inbox = administrator.request(admin_inbox_url)
         assert admin_inbox == {"messages": [
             {**reply, "sentByMe": False, "unread": True}, conversation, notification,
         ], "unreadCount": 1}
         assert administrator.request(admin_inbox_count) == {"unreadCount": 1, "byUser": {str(buyer_id): 1}}
+        assert administrator.request(message_counts_url) == {
+            "supportCount": 2, "unreadCount": 1, "byUser": {str(buyer_id): 1},
+        }
         assert administrator.request("/api/admin/inbox/read", "POST", {
             "userId": buyer_id, "throughId": reply["id"],
         }) == {"unreadCount": 0, "byUser": {}}
@@ -239,9 +287,17 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert buyer.request("/api/inbox/read", "POST", {
             "kind": "system", "throughId": notification["id"],
         }) == {"unreadCount": 0}
-        post = buyer.request(
-            "/api/posts", "POST", {"role": "need", "category": "找开发", "content": "搭建需求登记小工具"}, status=201
-        )["post"]
+        post_values = {"role": "need", "category": "找开发", "content": "搭建需求登记小工具"}
+        post_submission = submission_headers()
+        post = buyer.request("/api/posts", "POST", post_values, status=201, extra_headers=post_submission)["post"]
+        reader.request("/api/posts", "POST", post_values, status=401, extra_headers=post_submission)
+        assert buyer.request(
+            "/api/posts", "POST", dict(reversed(list(post_values.items()))), status=201, extra_headers=post_submission,
+        ) == {"post": post}
+        buyer.request(
+            "/api/posts", "POST", {**post_values, "content": "另一条需求"}, status=409, extra_headers=post_submission,
+        )
+        assert [event["postId"] for event in administrator.request(history_url)["events"]] == [post["id"]]
         assert post["category"] == "开发"
         assert post["userId"] == original["id"] and post["avatarUrl"] == "/avatars/1.png"
         assert reader.request("/api/posts?role=need")["posts"][0]["id"] == post["id"]
@@ -255,9 +311,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert buyer.request(f"/api/posts/{post['id']}")["post"]["canEdit"] is True
         provider.request(f"/api/posts/{post['id']}", "PATCH", {"content": "越权更新"}, status=403)
         reader.request(f"/api/posts/{post['id']}/comments", "POST", {"content": "访客留言"}, status=401)
+        comments_url = f"/api/posts/{post['id']}/comments"
+        comment_values = {"content": "请问交付时间？"}
+        comment_submission = submission_headers()
         comment = provider.request(
-            f"/api/posts/{post['id']}/comments", "POST", {"content": "请问交付时间？"}, status=201
+            comments_url, "POST", comment_values, status=201, extra_headers=comment_submission,
         )["comment"]
+        assert provider.request(
+            comments_url, "POST", comment_values, status=201, extra_headers=comment_submission,
+        ) == {"comment": comment}
         assert comment["id"] and comment["createdAt"]
         assert comment["username"] == "fixtureGive" and comment["content"] == "请问交付时间？"
         assert comment["userId"] == provider_id and comment["avatarUrl"] == provider_avatar
@@ -272,7 +334,8 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         )["post"]
         assert edited_post["content"] == "编辑后的需求" and edited_post["category"] == "指导"
         provider_service = provider.request(
-            "/api/posts", "POST", {"role": "give", "category": "开发", "content": "提供前端技术支持"}, status=201
+            "/api/posts", "POST", {"role": "give", "category": "开发", "content": "提供前端技术支持"},
+            status=201, extra_headers=post_submission,
         )["post"]
         assert len(administrator.request("/api/admin/users?role=need")["users"]) == 1
         assert len(administrator.request("/api/admin/users?role=give")["users"]) == 1
@@ -288,8 +351,21 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             original["id"], provider_user["id"]
         }
         assert administrator.request("/api/admin/posts?role=need")["posts"][0]["id"] == post["id"]
-        provider.request("/api/messages", "POST", {"postId": post["id"], "content": "我可以协助"}, status=201)
-        direct_message = buyer.request("/api/messages")["messages"][0]
+        all_users = {person["id"]: person for person in administrator.request("/api/admin/users")["users"]}
+        assert set(all_users[original["id"]]["roles"]) == {"need", "give"}
+        assert all_users[original["id"]]["postCount"] == 2
+        assert all_users[provider_id]["roles"] == ["give"]
+        direct_message_values = {"postId": post["id"], "content": "我可以协助"}
+        direct_message_submission = submission_headers()
+        direct_message_response = provider.request(
+            "/api/messages", "POST", direct_message_values, status=201, extra_headers=direct_message_submission,
+        )
+        assert provider.request(
+            "/api/messages", "POST", direct_message_values, status=201, extra_headers=direct_message_submission,
+        ) == direct_message_response
+        direct_messages = buyer.request("/api/messages")["messages"]
+        assert len(direct_messages) == 1
+        direct_message = direct_messages[0]
         assert direct_message["content"] == "我可以协助"
         assert direct_message["fromUserId"] == provider_id and direct_message["fromAvatarUrl"] == provider_avatar
         assert direct_message["toUserId"] == original["id"] and direct_message["toAvatarUrl"] == "/avatars/1.png"
@@ -306,8 +382,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             "/api/auth/login", "POST",
             {"username": "FIXTURENEED", "password": wrong_password, "confirmPassword": wrong_password}, status=401,
         )
+        assert administrator.request(buyer_admin_url)["user"]["lastLoginAt"] == first_login_at
+        elapsed = time.time() - datetime.fromisoformat(first_login_at).timestamp()
+        if elapsed < 1:
+            time.sleep(1 - elapsed)
         renewed = buyer.request("/api/auth/login", "POST", {"username": "FIXTURENEED", "password": password})["user"]
         assert renewed == original
+        buyer_login = administrator.request(buyer_admin_url)["user"]
+        assert buyer_login["firstLoginAt"] == first_login_at
+        assert datetime.fromisoformat(buyer_login["lastLoginAt"]) > datetime.fromisoformat(first_login_at)
         renamed = buyer.request("/api/account", "PATCH", {"username": "新微信号Mixed", "password": password})["user"]
         assert renamed["id"] == original["id"] and renamed["username"] == "新微信号Mixed"
         assert reader.request("/api/posts?role=need")["posts"][0]["username"] == renamed["username"]
@@ -366,6 +449,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert wish_post == {
             "id": wish_post_id, "username": renamed["username"], "role": "need",
             "category": "许愿池", "content": wish_content, "createdAt": wish["createdAt"],
+            "completedAt": None, "resultUrl": "",
             "userId": owner_id, "nickname": "重庆小熊", "avatarUrl": owner_avatar,
         }
         assert administrator.request("/api/admin/posts?role=need")["posts"][0] == {
@@ -468,6 +552,9 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert buyer.request("/api/wishes/current") == {"wish": later_wish}
         administrator.request("/api/admin/activity", "PUT", event)
 
+        completed_wish = administrator.request(f"/api/admin/posts/{wish_post_id}", "PATCH", {"completed": True})["post"]
+        assert completed_wish["category"] == "许愿池" and completed_wish["completedAt"]
+        assert reader.request(wish_url)["post"]["completedAt"] == completed_wish["completedAt"]
         assert buyer.request("/api/wishes/clear", "POST", {"postId": wish_post_id}) == {"wish": None}
         assert buyer.request("/api/wishes/clear", "POST", {}) == {"wish": None}
         assert buyer.request("/api/wishes/current") == {"wish": None}
@@ -485,6 +572,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             assert wish_post_id not in post_ids
             assert {post["id"], other_wish["postId"], later_wish["postId"]} <= post_ids
         administrator.request(f"/api/admin/posts/{wish_post_id}", "PATCH", {"active": True}, status=404)
+        administrator.request(f"/api/admin/posts/{wish_post_id}", "PATCH", {"completed": True}, status=404)
         provider.request(queue_url, "POST", {"joined": True}, status=404)
         reader.request(queue_member_url, status=404)
         reader.request(queue_member_avatar, status=404)
@@ -504,9 +592,34 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         buyer.request("/api/wishes/clear", "POST", {"postId": wish_post_id}, status=409)
         assert buyer.request("/api/wishes/current") == {"wish": replacement}
 
-        administrator.request(f"/api/admin/posts/{post['id']}", "PATCH", {"active": False})
+        post_url = f"/api/posts/{post['id']}"
+        admin_post_url = f"/api/admin/posts/{post['id']}"
+        assert post["completedAt"] is None and post["resultUrl"] == ""
+        buyer.request(admin_post_url, "PATCH", {"completed": True}, status=401)
+        reader.request(admin_post_url, "PATCH", {"completed": True}, status=401)
+        administrator.request(f"/api/admin/posts/{provider_service['id']}", "PATCH", {"completed": True}, status=400)
+        administrator.request(admin_post_url, "PATCH", {"completed": "true"}, status=400)
+        for unsafe_url in ("javascript:alert(1)", "//example.com/result", "https://"):
+            administrator.request(admin_post_url, "PATCH", {"completed": True, "resultUrl": unsafe_url}, status=400)
+        assert reader.request(post_url)["post"]["completedAt"] is None
+
+        completed = administrator.request(admin_post_url, "PATCH", {"completed": True})["post"]
+        completed_at = completed["completedAt"]
+        assert datetime.fromisoformat(completed_at).tzinfo is not None and completed["resultUrl"] == ""
+        result_url = "https://example.com/result?source=wishforge#details"
+        completed = administrator.request(admin_post_url, "PATCH", {"completed": True, "resultUrl": result_url})["post"]
+        assert completed["completedAt"] == completed_at and completed["resultUrl"] == result_url
+        market_posts = {item["id"]: item for item in reader.request("/api/posts?role=need")["posts"]}
+        owned_posts = {item["id"]: item for item in buyer.request("/api/posts/mine?role=need")["posts"]}
+        for item in (market_posts[post["id"]], owned_posts[post["id"]], reader.request(post_url)["post"]):
+            assert item["completedAt"] == completed_at and item["resultUrl"] == result_url
+
+        administrator.request(admin_post_url, "PATCH", {"active": False})
         assert post["id"] not in {item["id"] for item in reader.request("/api/posts?role=need")["posts"]}
-        administrator.request(f"/api/admin/posts/{post['id']}", "PATCH", {"active": True})
+        reader.request(post_url, status=404)
+        assert buyer.request(post_url)["post"]["completedAt"] == completed_at
+        administrator.request(admin_post_url, "PATCH", {"active": True})
+        assert reader.request(post_url)["post"]["resultUrl"] == result_url
 
         administrator.request(f"/api/admin/users/{provider_user['id']}", "PATCH", {"active": False})
         assert provider.request("/api/session")["user"] is None
@@ -631,6 +744,7 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
 
     with launch(data_dir):
         assert reader.request("/api/activity")["number"] == 23
+        assert buyer.request("/api/posts", "POST", post_values, status=201, extra_headers=post_submission) == {"post": post}
         assert administrator.request("/api/admin/support-messages")["messages"] == inbox
         assert [message["content"] for message in buyer.request("/api/inbox")["messages"]] == [
             reply["content"], conversation["content"], notification["content"],
@@ -646,7 +760,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
             db.execute("PRAGMA foreign_keys = ON")
             db.execute("DELETE FROM posts WHERE id = ?", (tagged_post_id,))
             assert not db.execute("SELECT 1 FROM wish_queue WHERE post_id = ?", (tagged_post_id,)).fetchone()
-        assert reader.request(f"/api/posts/{post['id']}")["comments"] == [comment]
+        saved_post = reader.request(post_url)
+        assert saved_post["comments"] == [comment]
+        assert saved_post["post"]["completedAt"] == completed_at and saved_post["post"]["resultUrl"] == result_url
+        saved_user = administrator.request(buyer_admin_url)["user"]
+        assert saved_user["firstLoginAt"] == buyer_login["firstLoginAt"]
+        assert saved_user["lastLoginAt"] == buyer_login["lastLoginAt"]
+        administrator.request(admin_post_url, "PATCH", {"completed": False})
+        reopened = reader.request(post_url)["post"]
+        assert reopened["completedAt"] is None and reopened["resultUrl"] == ""
         needs = reader.request("/api/posts?role=need")["posts"]
         by_content = {item["content"]: item for item in needs}
         assert needs[0]["id"] == replacement["postId"]
@@ -693,7 +815,15 @@ with TemporaryDirectory(prefix="wish-pool-test-", dir=Path(__file__).resolve().p
         assert member["avatarUrl"].startswith("/wishforge/api/profile/avatar?v=")
         assert legacy_browser.request("/wishforge/api/inbox/count") == {"unreadCount": 0}
         assert legacy_browser.request(member["avatarUrl"]) == upload
+        assert Client().request(
+            "/wishforge/api/support/messages", "POST", support, status=201, extra_headers=support_submission,
+        ) == {"received": True}
+        assert Client().request(
+            "/wishforge/api/support/messages", "POST", support, status=201, extra_headers=submission_headers(),
+        ) == {"received": True}
+        with closing(sqlite3.connect(Path(data_dir) / "wish-pool.sqlite3")) as db:
+            assert db.execute("SELECT count(*) FROM support_messages").fetchone() == (3,)
         legacy_browser.request("/wishforge/api/auth/logout", "POST", {})
         assert legacy_browser.request("/wishforge/api/session")["user"] is None
 
-print("API flow passed: registration and login, profiles, messaging, discussions, publishing and deletion history, moderation, wishes, queues and migration.")
+print("API flow passed: registration and login, profiles, messaging, discussions, publishing and deletion history, moderation, wishes, queues, retry safety and migration.")

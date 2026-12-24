@@ -6,13 +6,13 @@
   <meta name="theme-color" content="#f4f7fc">
   <title>许愿池 · 渝AI社区</title>
   <link rel="icon" href="./logo.jpg" type="image/jpeg">
-  <link rel="stylesheet" href="./customer.css?v=11">
+  <link rel="stylesheet" href="./customer.css?v=13">
   <link rel="stylesheet" href="./wish-launch.css">
   <link rel="preload" href="./animations/rocket.png" as="image" media="(prefers-reduced-motion: no-preference)">
   <link rel="preload" href="./animations/fireworks.png" as="image" media="(prefers-reduced-motion: no-preference)">
   <script src="./app-config.js" defer></script>
   <script src="./wish-launch.js" defer></script>
-  <script src="./customer.js?v=9" defer></script>
+  <script src="./customer.js?v=12" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -73,8 +73,8 @@
           <span class="count" id="profile-history-count" role="status"></span>
         </div>
         <div class="market-actions profile-market-links">
-          <button type="button" class="button button-secondary" data-owned-role="need" aria-haspopup="dialog">我的需求</button>
-          <button type="button" class="button button-secondary" data-owned-role="give" aria-haspopup="dialog">我的服务</button>
+          <a class="button button-secondary" href="#/m/need/mine">我的需求</a>
+          <a class="button button-secondary" href="#/m/give/mine">我的服务</a>
         </div>
         <div class="post-grid" id="profile-history-posts"></div>
         <p class="empty" id="profile-history-status" role="status">正在读取需求记录</p>
@@ -131,8 +131,9 @@
           <h1 id="market-title">需求市场</h1>
           <p id="market-description">找服务 / 求指导 / 找产品</p>
         </div>
-        <div class="market-actions">
-          <button type="button" class="button button-secondary" id="market-mine" data-owned-role="need" aria-haspopup="dialog">我的需求</button>
+        <div class="market-header-actions">
+          <a class="button button-secondary" id="market-list-switch" href="#/m/need/completed">已完成需求</a>
+          <a class="button button-secondary" id="market-mine" href="#/m/need/mine">我的需求</a>
           <button type="button" class="button button-primary" id="market-publish">发布需求</button>
         </div>
       </div>
@@ -144,6 +145,7 @@
         <div id="market-post-scroll" class="market-post-scroll" role="region" aria-label="需求列表" tabindex="0">
           <div id="market-posts" class="post-grid"></div>
           <p class="empty" id="market-empty" role="status">正在读取列表</p>
+          <button type="button" class="button button-secondary market-login" id="market-login" hidden>登录后查看</button>
         </div>
       </div>
     </section>
@@ -317,32 +319,16 @@
     </form>
   </dialog>
 
-  <dialog id="owned-posts-dialog" aria-labelledby="owned-posts-title">
-    <div class="dialog-heading">
-      <div class="owned-posts-heading">
-        <h2 id="owned-posts-title" tabindex="-1">我的需求</h2>
-        <span class="count" id="owned-posts-count" role="status"></span>
-      </div>
-      <button type="button" class="close" data-close aria-label="关闭">×</button>
-    </div>
-    <p id="owned-posts-notice" role="status" hidden></p>
-    <div class="owned-posts-scroll" role="region" aria-label="我的发布记录" tabindex="0">
-      <div class="post-grid" id="owned-posts-list"></div>
-      <p class="empty" id="owned-posts-status" role="status"></p>
-      <button type="button" class="button button-primary owned-posts-login" id="owned-posts-login" hidden>登录后查看</button>
-    </div>
-  </dialog>
-
   <dialog id="post-dialog" aria-labelledby="post-detail-title">
     <div class="dialog-heading">
       <h2 id="post-detail-title" tabindex="-1">需求详情</h2>
-      <button type="button" class="text-link" id="post-back-to-owned" data-close hidden>返回列表</button>
       <button type="button" class="close" data-close aria-label="关闭">×</button>
     </div>
     <p class="post-detail-status" id="post-detail-status" role="status">正在读取详情</p>
     <div class="post-detail" id="post-detail-content" hidden>
       <div class="post-detail-meta" id="post-detail-meta"></div>
       <p class="post-detail-body" id="post-detail-body"></p>
+      <div class="post-result" id="post-detail-result" hidden></div>
       <div class="post-owner-actions" id="post-owner-actions" hidden>
         <button type="button" class="button button-secondary" id="post-edit-toggle">编辑需求</button>
         <button type="button" class="button button-danger-secondary" id="post-delete">删除需求</button>

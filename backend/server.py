@@ -51,6 +51,9 @@ COOKIE = "wish_pool_session"
 ADMIN_COOKIE = "wish_pool_admin_session"
 ADMIN_TOKEN_PREFIX = "admin."
 SESSION_AGE = 7 * 86400
+SUBMISSION_RECEIPT_AGE = 86400
+KEYED_SUBMISSIONS = {"/api/posts", "/api/messages", "/api/inbox", "/api/admin/inbox", "/api/support/messages"}
+SUBMISSION_KEY_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII | re.I)
 MAX_BODY = 32 * 1024
 MAX_AVATAR_BYTES = 320 * 1024
 MAX_PROFILE_BODY = 448 * 1024
@@ -216,6 +219,13 @@ def sign_in(db, user, previous_token):
     token = secrets.token_urlsafe(32)
     if user["role"] == "admin":
         token = ADMIN_TOKEN_PREFIX + token
+    else:
+        login_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
+        db.execute(
+            """INSERT INTO member_logins (user_id, first_login_at, last_login_at) VALUES (?, ?, ?)
+               ON CONFLICT (user_id) DO UPDATE SET last_login_at = excluded.last_login_at""",
+            (user["id"], login_at, login_at),
+        )
     db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (token_hash(token), user["id"], now + SESSION_AGE))
     return token
 
@@ -438,9 +448,11 @@ def set_activity(db, data):
 def list_posts(db, role=None, *, admin=False, post_id=None):
     rows = db.execute(
         """SELECT p.id, u.id AS userId, u.username, mp.nickname, mp.avatar_choice, mp.avatar_version,
-                  p.role, p.category, p.content, p.active, p.created_at AS createdAt
+                  p.role, p.category, p.content, p.active, p.created_at AS createdAt,
+                  dc.completed_at AS completedAt, COALESCE(dc.result_url, '') AS resultUrl
            FROM market_posts AS p JOIN users AS u ON u.id = p.user_id
            LEFT JOIN member_profiles AS mp ON mp.user_id = u.id
+           LEFT JOIN demand_completions AS dc ON dc.post_id = p.id
            WHERE (? IS NULL OR p.role = ?) AND (? IS NULL OR p.id = ?)
              AND (? OR (u.active = 1 AND p.active = 1))
            ORDER BY p.created_at DESC, p.id DESC""",
@@ -459,9 +471,11 @@ def list_posts(db, role=None, *, admin=False, post_id=None):
 def list_member_posts(db, user, role=None):
     rows = db.execute(
         """SELECT p.id, p.role, p.category, p.content, p.active, p.created_at AS createdAt,
-                  wp.wish_id IS NOT NULL AS isWish
+                  wp.wish_id IS NOT NULL AS isWish,
+                  dc.completed_at AS completedAt, COALESCE(dc.result_url, '') AS resultUrl
            FROM market_posts AS p
            LEFT JOIN wish_posts AS wp ON wp.post_id = p.id
+           LEFT JOIN demand_completions AS dc ON dc.post_id = p.id
            WHERE p.user_id = ? AND (? IS NULL OR p.role = ?)
            ORDER BY p.created_at DESC, p.id DESC""",
         (user["id"], role, role),
@@ -474,10 +488,12 @@ def get_post(db, post_id, *, viewer=None):
     row = db.execute(
         """SELECT p.id, u.id AS userId, u.username, mp.nickname, mp.avatar_choice, mp.avatar_version,
                   p.role, p.category, p.content, p.active,
-                  p.created_at AS createdAt, wp.wish_id AS wishId
+                  p.created_at AS createdAt, wp.wish_id AS wishId,
+                  dc.completed_at AS completedAt, COALESCE(dc.result_url, '') AS resultUrl
            FROM market_posts AS p JOIN users AS u ON u.id = p.user_id
            LEFT JOIN member_profiles AS mp ON mp.user_id = u.id
            LEFT JOIN wish_posts AS wp ON wp.post_id = p.id
+           LEFT JOIN demand_completions AS dc ON dc.post_id = p.id
            WHERE p.id = ? AND u.active = 1 AND (p.active = 1 OR p.user_id = ?)""",
         (post_id, viewer["id"] if viewer else None),
     ).fetchone()
@@ -832,6 +848,10 @@ def admin_inbox_unread_count(db):
     return {"unreadCount": sum(by_user.values()), "byUser": by_user}
 
 
+def support_message_count(db):
+    return db.execute("SELECT count(*) FROM support_messages").fetchone()[0]
+
+
 def mark_official_messages_read(db, user_id, kind, through_id, *, admin=False):
     recipient = "admin_id IS NULL" if admin else "admin_id IS NOT NULL"
     db.execute(
@@ -871,10 +891,12 @@ def list_users(db, role=None, *, user_id=None):
     rows = db.execute(
         """SELECT u.id, u.username, u.role, m.user_id IS NOT NULL AS neutral,
                   u.active, u.created_at AS createdAt, mp.nickname, mp.avatar_choice, mp.avatar_version, mp.phone,
+                  ml.first_login_at AS firstLoginAt, ml.last_login_at AS lastLoginAt,
                   (SELECT count(*) FROM market_posts WHERE user_id = u.id AND role = 'need') AS need_count,
                   (SELECT count(*) FROM market_posts WHERE user_id = u.id AND role = 'give') AS give_count
            FROM users AS u LEFT JOIN neutral_members AS m ON m.user_id = u.id
            LEFT JOIN member_profiles AS mp ON mp.user_id = u.id
+           LEFT JOIN member_logins AS ml ON ml.user_id = u.id
            WHERE u.role IN ('need', 'give') AND (? IS NULL OR u.id = ?) ORDER BY u.id DESC""",
         (user_id, user_id),
     )
@@ -894,7 +916,9 @@ def list_users(db, role=None, *, user_id=None):
             "avatarUrl": member_avatar_url(row["id"], row["avatar_choice"], row["avatar_version"], admin=True),
             "phone": row["phone"] or "",
             "role": role if role is not None else user_output(row)["role"],
-            "active": bool(row["active"]), "createdAt": row["createdAt"],
+            "roles": sorted(roles), "active": bool(row["active"]), "createdAt": row["createdAt"],
+            "firstLoginAt": row["firstLoginAt"], "lastLoginAt": row["lastLoginAt"],
+            "needCount": need_count, "giveCount": give_count,
             "postCount": {"need": need_count, "give": give_count}.get(role, need_count + give_count),
         })
     return results
@@ -903,6 +927,43 @@ def list_users(db, role=None, *, user_id=None):
 def get_role(query, *, required=False):
     role = query.get("role", [None])[0]
     return role_field(role) if role is not None or required else None
+
+
+def demand_result_url(value):
+    if isinstance(value, str) and not value.strip():
+        return ""
+    url = text_field(value, "成果链接", 2048)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        if (parts.scheme in {"http", "https"} and parts.hostname and parts.username is None
+                and port != 0 and "\\" not in url and not any(char.isspace() for char in url)):
+            return url
+    except ValueError:
+        pass
+    raise ApiError(400, "请输入以 http:// 或 https:// 开头的有效成果链接")
+
+
+def set_demand_completion(db, post_id, data):
+    completed = data["completed"]
+    if type(completed) is not bool:
+        raise ApiError(400, "请选择是否完成需求")
+    posts = list_posts(db, admin=True, post_id=post_id)
+    if not posts:
+        raise ApiError(404, "信息不存在")
+    post = posts[0]
+    if post["role"] != "need":
+        raise ApiError(400, "只有需求可以标记为已完成")
+    if completed:
+        url = demand_result_url(data.get("resultUrl", post["resultUrl"]))
+        db.execute(
+            """INSERT INTO demand_completions (post_id, completed_at, result_url) VALUES (?, ?, ?)
+               ON CONFLICT (post_id) DO UPDATE SET result_url = excluded.result_url""",
+            (post_id, now_iso(), url),
+        )
+    else:
+        db.execute("DELETE FROM demand_completions WHERE post_id = ?", (post_id,))
+    return list_posts(db, admin=True, post_id=post_id)[0]
 
 
 def admin_request(db, user, method, path, query, data):
@@ -925,6 +986,8 @@ def admin_request(db, user, method, path, query, data):
             return list_official_messages(db, member_id, admin=True)
         if path == "/api/admin/inbox/count":
             return admin_inbox_unread_count(db)
+        if path == "/api/admin/message-counts":
+            return {"supportCount": support_message_count(db), **admin_inbox_unread_count(db)}
         if path == "/api/admin/users":
             role = query.get("role", [None])[0]
             return {"users": list_users(db, "member" if role == "member" else get_role(query))}
@@ -938,7 +1001,7 @@ def admin_request(db, user, method, path, query, data):
             )
             return {"messages": [{**dict(row), "userId": None, "avatarUrl": DEFAULT_AVATAR_URL} for row in rows]}
         if path == "/api/admin/support-count":
-            return {"count": db.execute("SELECT count(*) FROM support_messages").fetchone()[0]}
+            return {"count": support_message_count(db)}
         if path == "/api/admin/wishes":
             rows = db.execute(
                 """SELECT w.id, u.id AS userId, u.username, mp.nickname, mp.avatar_choice, mp.avatar_version,
@@ -962,6 +1025,8 @@ def admin_request(db, user, method, path, query, data):
             raise ApiError(404, "用户不存在")
         return {"user": users[0]}
     if method == "PATCH":
+        if target[1] == "posts" and "completed" in data:
+            return {"post": set_demand_completion(db, record_id, data)}
         active = data.get("active")
         if type(active) is not bool:
             raise ApiError(400, "请选择启用或停用")
@@ -984,9 +1049,38 @@ def admin_request(db, user, method, path, query, data):
     raise ApiError(404, "接口不存在")
 
 
-def dispatch_api(db, method, path, query, data, token):
+def dispatch_api(db, method, path, query, data, token, *, submission_key=None):
     admin = path.startswith("/api/admin/")
     user = get_user(db, token, admin=admin)
+    if submission_key is None:
+        return dispatch_operation(db, method, path, query, data, token, user, admin=admin)
+
+    actor_id = 0 if path == "/api/support/messages" else require_user(user, admin=admin)["id"]
+    receipt_id = (actor_id, path, submission_key)
+    body_digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("ascii")).digest()
+    now = int(time.time())
+    db.execute("DELETE FROM submission_receipts WHERE expires <= ?", (now,))
+    receipt = db.execute(
+        """SELECT body_digest, status, response FROM submission_receipts
+           WHERE actor_id = ? AND path = ? AND request_key = ?""",
+        receipt_id,
+    ).fetchone()
+    if receipt:
+        if receipt["body_digest"] != body_digest:
+            raise ApiError(409, "请求编号已用于另一条提交，请重新提交", code="submission_key_conflict")
+        return receipt["status"], json.loads(receipt["response"]), None
+
+    status, response, cookie = dispatch_operation(db, method, path, query, data, token, user, admin=admin)
+    # Store the receipt in the same write transaction as the submission.
+    db.execute(
+        """INSERT INTO submission_receipts (actor_id, path, request_key, body_digest, status, response, expires)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (*receipt_id, body_digest, status, json.dumps(response, ensure_ascii=False), now + SUBMISSION_RECEIPT_AGE),
+    )
+    return status, response, cookie
+
+
+def dispatch_operation(db, method, path, query, data, token, user, *, admin):
     previous_token = token if user else None
     if method == "GET" and path in {"/api/session", "/api/admin/session"}:
         account = user_output(user) if user else None
@@ -1207,6 +1301,18 @@ class RequestHandler(BaseHTTPRequestHandler):
         prefix = re.escape(ADMIN_TOKEN_PREFIX) if name == ADMIN_COOKIE else ""
         return token.value if token and re.fullmatch(prefix + r"[A-Za-z0-9_-]{43}", token.value) else None
 
+    def submission_key(self, method, path):
+        if method != "POST" or not (
+            path in KEYED_SUBMISSIONS or re.fullmatch(r"/api/posts/[1-9][0-9]{0,18}/comments", path)
+        ):
+            return None
+        keys = self.headers.get_all("Idempotency-Key", [])
+        if not keys:
+            return None
+        if len(keys) != 1 or not SUBMISSION_KEY_PATTERN.fullmatch(keys[0]):
+            raise ApiError(400, "提交请求编号无效")
+        return keys[0].lower()
+
     def handle_api(self, method, path, raw_query):
         data = {}
         if self.server.public_origin and path == "/api/admin/setup":
@@ -1217,10 +1323,11 @@ class RequestHandler(BaseHTTPRequestHandler):
         query = parse_qs(raw_query, keep_blank_values=True, max_num_fields=8)
         cookie_name = ADMIN_COOKIE if path.startswith("/api/admin/") else COOKIE
         token = self.session_cookie(cookie_name)
+        submission_key = self.submission_key(method, path)
         with closing(connect(self.server.database)) as db, db:
             if method != "GET":
                 db.execute("BEGIN IMMEDIATE")
-            status, response, cookie = dispatch_api(db, method, path, query, data, token)
+            status, response, cookie = dispatch_api(db, method, path, query, data, token, submission_key=submission_key)
         if isinstance(response, bytes):
             self.send_payload(status, response, "image/png")
         else:
@@ -1336,6 +1443,7 @@ def prepare_database(database):
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM submission_receipts WHERE expires <= ?", (int(time.time()),))
         if not any(column["name"] == "phone" for column in db.execute("PRAGMA table_info(member_profiles)")):
             db.execute("ALTER TABLE member_profiles ADD COLUMN phone TEXT")
         migrate_market(db)
