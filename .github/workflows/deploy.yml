@@ -1,6 +1,10 @@
 name: WishForge release
 
 on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       deploy:
@@ -31,7 +35,7 @@ jobs:
 
   production:
     name: Deploy to production
-    if: inputs.deploy && github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.repository == 'yetechgithub/WishForge' && github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -40,7 +44,6 @@ jobs:
       cancel-in-progress: false
     environment:
       name: production
-      url: https://www.fengti.cc/wishforge/
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -48,18 +51,18 @@ jobs:
       - name: Deliver the tested revision over SSH
         shell: bash
         env:
-          SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
-          SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
-          SSH_USER: ${{ vars.DEPLOY_SSH_USER }}
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
-          PROJECT_DIR: ${{ vars.DEPLOY_PROJECT_DIR }}
-          DATA_DIR: ${{ vars.DEPLOY_DATA_DIR }}
-          SERVICE: ${{ vars.DEPLOY_SYSTEMD_SERVICE }}
-          PUBLIC_URL: https://www.fengti.cc/wishforge/
+          PROJECT_DIR: ${{ secrets.DEPLOY_PROJECT_DIR }}
+          DATA_DIR: ${{ secrets.DEPLOY_DATA_DIR }}
+          SERVICE: ${{ secrets.DEPLOY_SYSTEMD_SERVICE }}
+          PUBLIC_URL: ${{ secrets.DEPLOY_PUBLIC_URL }}
         run: |
           set -euo pipefail
-          for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS PROJECT_DIR DATA_DIR SERVICE; do
+          for name in SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS PROJECT_DIR DATA_DIR SERVICE PUBLIC_URL; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing production deployment configuration for $name"
               exit 1

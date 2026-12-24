@@ -66,25 +66,26 @@ python3 -B backend/tests/check-wish-pool.py
 
 ### GitHub Actions 检查与发布
 
-日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。当前工作流采用手动触发，生产部署作业只向原仓库的 `main` 开放。自行部署的维护者可以使用上面的服务器步骤。
+日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop` 或创建发往 `main` 的 PR 时，Actions 会自动运行检查。生产部署由原仓库的 `main` 手动发起。自行部署的维护者可以使用上面的服务器步骤。
 
 1. 打开 **Actions → WishForge release → Run workflow**，选择 `develop`，保持 `deploy` 未勾选。检查作业会验证前后台 JavaScript 并运行接口回归。只有文档改动时也可以用这个方式验证流程。
 2. 合并 PR 后，选择 `main`。生产环境配置完毕后，勾选 `deploy` 提交上线。GitHub 会先运行检查，再进入 `production` 部署作业。如果环境配置了审批，审批通过后才会发布。
 3. 在 **Settings → Environments → production** 将部署分支限定为 `main`。按团队需要添加 **Required reviewers**。部署账号需要对项目目录有写权限，并能免交互启停对应的 systemd 服务。
 
-生产配置在 GitHub 环境中填写。下表只列设置名称和用途。
+在 GitHub 的 `production` 环境中，通过 **Environment secrets** 添加部署配置。下表只列设置名称和用途。
 
 | 设置名称 | 用途 |
 | --- | --- |
 | `DEPLOY_SSH_HOST`、`DEPLOY_SSH_PORT`、`DEPLOY_SSH_USER` | SSH 连接信息，端口留空时使用 22 |
 | `DEPLOY_PROJECT_DIR`、`DEPLOY_DATA_DIR` | 现有项目和 SQLite 数据的绝对路径 |
 | `DEPLOY_SYSTEMD_SERVICE` | systemd 服务单元，含 `.service` 后缀 |
-| `DEPLOY_SSH_KEY`、`DEPLOY_SSH_KNOWN_HOSTS` | 通过 **Environment secrets** 配置部署私钥和已核对过的 SSH 主机密钥记录 |
+| `DEPLOY_SSH_KEY`、`DEPLOY_SSH_KNOWN_HOSTS` | 部署私钥和已核对过的 SSH 主机密钥记录 |
+| `DEPLOY_PUBLIC_URL` | 用于验证部署结果的完整 HTTPS 应用地址，以 `/` 结尾 |
 
 部署脚本会备份现有 SQLite、更新代码、重启并检查站点。健康检查失败时会尝试恢复旧版代码并启动服务。数据库备份保存在服务器的数据目录中，实际服务器配置由维护者通过 GitHub 环境提供。源码仓库只需提交 `database/schema.sql`，本地数据库和凭据文件由 `.gitignore` 排除。
 
 ### 后续启用自动部署
 
-先跑通一次手动检查和一次受审批的手动上线。随后可让 PR 自动运行检查，并在应用代码合并到 `main` 后自动发起生产部署，沿用 `production` 的审批规则。README 等文档变更可以只跑检查。若团队需要对外标记版本，可以为已发布的提交打版本标签，并在 GitHub Releases 发布更新说明。
+先跑通一次手动检查和一次受审批的手动上线。随后可在应用代码合并到 `main` 后自动发起生产部署，沿用 `production` 的审批规则。README 等文档变更可以只跑检查。若团队需要对外标记版本，可以为已发布的提交打版本标签，并在 GitHub Releases 发布更新说明。
 
 动画素材来源见 [素材说明](frontend/animations/ATTRIBUTION.txt)。
