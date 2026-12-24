@@ -50,15 +50,15 @@ const views = {
   wishes: ['活动愿望', '查看社区成员提交的愿望和所属活动期数。', 'wishes']
 };
 const headers = {
-  'all-users': ['用户', '手机号', '身份', '发布数', '最近登录', '状态', '操作'],
+  'all-users': ['用户', '微信号', '手机号', '身份', '发布数', '最近登录', '状态', '操作'],
   users: ['用户', '发布数', '注册时间', '状态', '操作'],
   posts: ['发布人', '内容', '分类', '发布时间', '状态', '操作'],
   'post-history': ['操作', '内容', '分类', '发布人', '操作人', '时间'],
-  'support-messages': ['微信号', '留言内容', '联系方式', '提交时间'],
+  'support-messages': ['账号', '留言内容', '联系方式', '提交时间'],
   wishes: ['提交人', '愿望内容', '所属期数', '提交时间']
 };
 const widths = {
-  'all-users': ['w-owner', '', '', 'w-tally', '', '', 'w-action'],
+  'all-users': ['w-owner', '', '', '', 'w-tally', '', '', 'w-action'],
   users: ['w-owner', '', '', '', 'w-action'],
   posts: ['w-owner', 'w-content', '', '', '', 'w-action'],
   'post-history': ['w-history-action', 'w-content', '', '', '', 'w-history-date'],
@@ -377,6 +377,7 @@ async function openMemberProfile(id) {
     account.textContent = account.hidden ? '' : user.username;
     get('member-id').textContent = user.id;
     get('member-created').textContent = displayDate(user.createdAt);
+    get('member-wechat').textContent = user.wechat || '—';
     get('member-phone').textContent = user.phone || '';
     get('member-phone').hidden = get('member-phone-label').hidden = !user.phone;
     get('member-roles').textContent = roleNames(user);
@@ -463,6 +464,7 @@ function renderRecords() {
     const fields = isHistory
       ? [item.content, '#' + item.postId, item.ownerUsername, item.actorUsername, historyCategory(item), historyAction[item.action]]
       : [item.username, item.nickname, item.content, item.contact, item.category, item.activityNumber];
+    if (entity === 'users') fields.push(item.wechat);
     if (allUsers) fields.push(item.phone, roleNames(item));
     const indexed = fields.filter(Boolean).join('\n').toLowerCase();
     return (!useStatus || item.active === (status === 'active')) && indexed.includes(query);
@@ -484,10 +486,11 @@ function renderRecords() {
     }
     addCell(row, recordIdentity(item, entity), labels[0], 'primary-cell');
     if (allUsers) {
-      addCell(row, item.phone || '—', labels[1]);
-      addCell(row, roleNames(item), labels[2]);
-      addCell(row, item.postCount, labels[3]);
-      addCell(row, loginDate(item.lastLoginAt), labels[4]);
+      addCell(row, item.wechat || '—', labels[1]);
+      addCell(row, item.phone || '—', labels[2]);
+      addCell(row, roleNames(item), labels[3]);
+      addCell(row, item.postCount, labels[4]);
+      addCell(row, loginDate(item.lastLoginAt), labels[5]);
     } else if (entity === 'users') {
       addCell(row, item.postCount, labels[1]);
       addCell(row, displayDate(item.createdAt), labels[2]);
@@ -738,14 +741,14 @@ function selectView(name, moveFocus = false) {
     filter.value = 'all';
     search.value = '';
     const placeholders = {
-      users: '搜索昵称或微信号',
+      users: '搜索昵称、账号或微信号',
       posts: '搜索发布人、分类或内容',
       'post-history': '搜索内容、编号、分类、账号或操作',
-      'support-messages': '搜索微信号、联系方式或留言',
+      'support-messages': '搜索账号、联系方式或留言',
       wishes: '搜索提交人、愿望或期数'
     };
     const table = name === 'all-users' ? name : entity;
-    search.placeholder = name === 'all-users' ? '搜索昵称、账号、手机号或身份' : placeholders[entity];
+    search.placeholder = name === 'all-users' ? '搜索昵称、账号、微信号、手机号或身份' : placeholders[entity];
     const columns = get('columns');
     columns.replaceChildren();
     headers[table].forEach((label, index) => {

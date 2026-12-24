@@ -4,7 +4,7 @@ WishForge 是一个供社区成员发布愿望、对接需求和认领服务的�
 
 - **许愿活动**支持发布本期愿望、查看开奖倒计时和加入愿望实现队列。
 - **需求市场与服务入驻**支持按类发布、浏览详情和留言。成员可以从「我的需求」和「我的服务」编辑或删除自己的内容。
-- **账号与消息**支持注册、登录、修改账号和头像、接收系统通知及与官方会话。注册时微信号必填，手机号选填。登录账号不区分大小写。
+- **账号与消息**支持注册、登录、修改账号和头像、接收系统通知及与官方会话。注册时设置登录账号和密码，另填微信号，手机号选填。微信号和手机号用于社区联系。登录账号不区分大小写。
 - **管理后台**支持设置活动期数和开奖时间，查看需求方和服务提供方资料，处理需求、服务、愿望、发布与删除记录，以及忘记密码的客服留言。
 
 ## 仓库地址
@@ -34,13 +34,44 @@ Windows 可将 `python3` 换成 `py -3`。初始化时按提示为 `admin` 设�
 - 会员前台 [http://127.0.0.1:8775/](http://127.0.0.1:8775/)
 - 管理后台 [http://127.0.0.1:8775/admin/](http://127.0.0.1:8775/admin/)
 
-进入前台后，选择「注册账号」，填写微信号、密码和确认密码。注册成功后可使用许愿活动、需求市场和服务入驻。进入后台后，可在活动设置里管理当前期数及开奖时间。
+进入前台后，选择「注册账号」，填写账号、微信号、密码和确认密码。注册成功后可使用许愿活动、需求市场和服务入驻。进入后台后，可在活动设置里管理当前期数及开奖时间。
 
 在项目根目录执行以下命令可运行接口回归。测试使用临时数据库。
 
 ```sh
 python3 -B backend/tests/check-wish-pool.py
 ```
+
+## 前端使用指南
+
+![许愿池前端使用指南（渝AI社区公益项目）：注册或登录后，可提交愿望、发布需求、入驻服务，也可在我的需求和我的服务中管理发布记录。](docs/frontend-guide.png)
+
+## 团队协作与提交代码
+
+`develop` 是团队的集成分支。每位贡献者从最新的 `develop` 创建自己的临时分支，每个任务单独开一个分支。功能分支可以用 `feature/`，修复用 `fix/`，文档用 `docs/`。
+
+1. 有仓库写权限的成员，在原仓库从 `origin/develop` 创建任务分支。以下以修改 README 为例。
+
+   ```sh
+   git fetch origin develop
+   git switch --no-track -c docs/update-readme origin/develop
+   # 完成修改后提交并推送自己的分支
+   git add README.md
+   git commit -m "docs: 更新项目说明"
+   git push -u origin docs/update-readme
+   ```
+
+2. 在 GitHub 创建 Pull Request，目标仓库选 `yetechgithub/WishForge`，**base 选 `develop`**，**compare 选自己的任务分支**。审核后合入 `develop`，任务分支可以删除。
+3. 没有写权限的贡献者先 Fork 项目并克隆自己的 Fork。将原仓库添加为 `upstream`，从 `upstream/develop` 创建分支，并推送到自己的 Fork。创建 PR 时，base 仍选原仓库的 `develop`，compare 选自己 Fork 里的分支。
+
+   ```sh
+   # 在自己的 Fork 的本地目录执行，upstream 只需添加一次
+   git remote add upstream https://github.com/yetechgithub/WishForge.git
+   git fetch upstream develop
+   git switch --no-track -c docs/update-readme upstream/develop
+   ```
+
+准备发布时，由维护者从 `develop` 向 `main` 发起发布 PR。
 
 ## 部署流程
 
@@ -76,7 +107,7 @@ docker build -f backend/Dockerfile -t wishforge:local .
 
 ### GitHub Actions 检查与发布
 
-日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop`、推送 `main` 或创建发往 `main` 的 PR 会自动运行前后台检查、接口回归以及 Docker 镜像测试。
+任务分支合入 `develop` 后，GitHub Actions 会自动运行前后台检查、接口回归以及 Docker 镜像测试。发往 `main` 的 PR 和推送到 `main` 也会运行检查。
 
 前台 `frontend/`、后台 `backend/` 或数据库结构 `database/schema.sql` 的变更进入原仓库的 `main` 后，通过检查就会发起生产部署。`README.md` 等文档独立改动只运行检查。需要手动重发时，在 **Actions → WishForge release → Run workflow** 选择 `main` 并勾选 `deploy`。
 

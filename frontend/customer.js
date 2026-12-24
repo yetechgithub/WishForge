@@ -673,6 +673,7 @@ function resetAccountForm() {
   avatarChoice = null;
   $('account-form').reset();
   $('account-username').value = user.username;
+  $('account-wechat').value = user.wechat || '';
   updatePasswordField();
   renderAvatarDraft();
   setError('account-error');
@@ -760,6 +761,7 @@ bindForm('account-form', 'account-error', async (values) => {
     if (avatarBlob) values.avatar = { image: await encodeAvatar(avatarBlob) };
     else if (avatarChoice) values.avatar = { choice: avatarChoice };
     if (user?.id !== memberId || location.hash !== '#/profile') return;
+    if (values.wechat.trim() === (user.wechat || '')) delete values.wechat;
     const result = await api('/api/profile', 'PATCH', values);
     if (user?.id !== memberId) return;
     updateUser(result.user);

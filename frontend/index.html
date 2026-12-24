@@ -12,7 +12,7 @@
   <link rel="preload" href="./animations/fireworks.png" as="image" media="(prefers-reduced-motion: no-preference)">
   <script src="./app-config.js" defer></script>
   <script src="./wish-launch.js" defer></script>
-  <script src="./customer.js?v=12" defer></script>
+  <script src="./customer.js?v=13" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -52,12 +52,16 @@
             <div class="avatar-options" id="avatar-options" role="group" aria-label="默认卡通头像"></div>
           </fieldset>
           <div class="profile-field">
-            <label for="account-username">微信号</label>
+            <label for="account-username">账号</label>
             <input id="account-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
           </div>
           <div class="profile-field" id="account-password-field" hidden>
             <label for="account-password">当前密码</label>
             <input id="account-password" name="password" type="password" autocomplete="current-password" maxlength="128" disabled>
+          </div>
+          <div class="profile-field">
+            <label for="account-wechat">微信号 <span class="form-note">方便社区联系</span></label>
+            <input id="account-wechat" name="wechat" autocapitalize="none" spellcheck="false" maxlength="40">
           </div>
           <p class="form-error" id="account-error" role="alert" hidden></p>
           <button type="submit" class="button button-primary">保存个人信息</button>
@@ -244,9 +248,11 @@
       <button type="button" class="button button-secondary" id="open-register">注册账号</button>
     </div>
     <form id="register-form" hidden>
-      <label for="register-username">微信号（必填）</label>
+      <label for="register-username">账号</label>
       <input id="register-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required>
-      <label for="register-phone">手机号（选填）</label>
+      <label for="register-wechat">微信号（必填） <span class="form-note">方便社区联系</span></label>
+      <input id="register-wechat" name="wechat" autocapitalize="none" spellcheck="false" maxlength="40" required>
+      <label for="register-phone">手机号（选填） <span class="form-note">方便社区联系</span></label>
       <input id="register-phone" name="phone" type="tel" autocomplete="tel" maxlength="32">
       <label for="register-password">密码</label>
       <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="register-password-note" required>
@@ -262,10 +268,10 @@
     <div id="support-view" hidden>
       <form id="support-form" autocomplete="off">
         <p class="form-note">留言会发给社区管理员。请勿填写密码。</p>
-        <label for="support-username">微信号</label>
+        <label for="support-username">账号</label>
         <input id="support-username" name="username" maxlength="40" autocapitalize="none" spellcheck="false" required>
         <label for="support-contact">联系方式（选填）</label>
-        <input id="support-contact" name="contact" maxlength="120" placeholder="默认使用上面的微信号">
+        <input id="support-contact" name="contact" maxlength="120" placeholder="例如微信号或手机号">
         <label for="support-content">留言内容</label>
         <textarea id="support-content" name="content" rows="3" maxlength="1000" required></textarea>
         <p class="form-error" id="support-error" role="alert" hidden></p>
@@ -384,7 +390,7 @@
       <div class="member-profile-identity">
         <strong id="member-profile-nickname" hidden></strong>
         <dl>
-          <dt>微信号</dt>
+          <dt>账号</dt>
           <dd id="member-profile-username"></dd>
         </dl>
       </div>
