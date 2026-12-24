@@ -76,9 +76,11 @@ docker build -f backend/Dockerfile -t wishforge:local .
 
 ### GitHub Actions 检查与发布
 
-日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop` 或创建发往 `main` 的 PR 会自动运行前后台检查、接口回归以及 Docker 镜像测试。也可以在 **Actions → WishForge release → Run workflow** 手动运行一次，保持 `deploy` 未勾选即可只做检查。
+日常修改提交到 `develop`，核对后发起 `develop → main` 的 Pull Request。推送 `develop`、推送 `main` 或创建发往 `main` 的 PR 会自动运行前后台检查、接口回归以及 Docker 镜像测试。
 
-生产部署由原仓库的 `main` 手动发起。在 **Settings → Environments → production** 将部署分支限定为 `main`，按团队需要配置 **Required reviewers**。将以下配置添加到该环境的 **Environment secrets**。
+前台 `frontend/`、后台 `backend/` 或数据库结构 `database/schema.sql` 的变更进入原仓库的 `main` 后，通过检查就会发起生产部署。`README.md` 等文档独立改动只运行检查。需要手动重发时，在 **Actions → WishForge release → Run workflow** 选择 `main` 并勾选 `deploy`。
+
+在 **Settings → Environments → production** 将部署分支限定为 `main`，按团队需要配置 **Required reviewers**。配置审核人后，生产部署需要审批。将以下配置添加到该环境的 **Environment secrets**。
 
 | 设置名称 | 用途 |
 | --- | --- |
@@ -116,8 +118,6 @@ wishdeploy ALL=(root) NOPASSWD: /usr/bin/python3 -E -s -B /usr/local/lib/wishfor
 
 首次生产发布前，检查代理保留浏览器的 `Host`、`Origin` 和完整应用路径，并转发到所配置的本机端口。生产发布会从通过检查的提交构建镜像，备份现有 SQLite，再切换容器。脚本检查新容器、前台、后台和活动接口。检查失败时尝试启动旧容器并保留 SQLite 备份。脚本更新后由管理员重新安装服务端脚本。
 
-### 后续启用自动部署
-
-先通过一次受审批的手动上线。随后可以让应用代码合并到 `main` 时自动发起生产部署，沿用 `production` 的审批，文档改动继续只跑检查。如果需要给用户标记版本，可以为已上线提交创建版本标签，再用 GitHub Releases 发布更新说明。
+如需标记已上线的版本，可以为已上线提交创建版本标签，再用 GitHub Releases 发布更新说明。
 
 动画素材来源见 [素材说明](frontend/animations/ATTRIBUTION.txt)。
